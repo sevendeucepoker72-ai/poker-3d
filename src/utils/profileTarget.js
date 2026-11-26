@@ -87,3 +87,30 @@ export function friendRequestOf(target) {
   if (userId != null) return { userId };
   return null;
 }
+
+/**
+ * 2026-11-26 (ON-16) — a shared `?profile=<id>` link opened by a signed-out
+ * visitor was lost at sign-in (LoginScreen started the sign-in with no return
+ * path and the callback always went back to '/'). The ONLY return path carried
+ * through sign-in: `/?profile=<id>` with a public id (`p` + 15 hex) or an older
+ * numeric user id; anything else (another path, other params, a full URL) is
+ * null, so the sign-in round trip can never be turned into an open redirect.
+ * `value` may be a search string (`?profile=…`), a path + search (+ hash), or
+ * the stored return path itself.
+ */
+export function profileReturnPath(value) {
+  if (typeof value !== 'string' || !value) return null;
+  const q = value.indexOf('?');
+  if (q < 0) return null;
+  const before = value.slice(0, q);
+  if (before !== '' && before !== '/') return null;
+  const hash = value.indexOf('#', q);
+  let id = '';
+  try {
+    id = String(new URLSearchParams(value.slice(q + 1, hash < 0 ? undefined : hash)).get('profile') || '').trim();
+  } catch {
+    return null;
+  }
+  if (!isPublicId(id) && !/^[0-9]{1,12}$/.test(id)) return null;
+  return `/?profile=${id}`;
+}

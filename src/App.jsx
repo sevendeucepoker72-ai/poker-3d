@@ -171,6 +171,7 @@ import { noteFriendRequestCountFrame, noteFriendsListForBadge } from './store/fr
 import { displayNameProblem, requestDisplayName } from './utils/displayNameRules';
 import { masterIdForMe, meRequestInit, mePatchFrom } from './utils/meRefresh';
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
+import { profileReturnPath } from './utils/profileTarget';
 import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
@@ -450,13 +451,15 @@ function App() {
   // the boot auto-login effect — which re-runs when isOAuthCallback flips to
   // false — does not start a second, redundant login on the same socket.
   const skipBootAutoLoginRef = useRef(false);
-  const handleAuthCallbackExit = ({ signedIn = false, notice = null } = {}) => {
+  const handleAuthCallbackExit = ({ signedIn = false, notice = null, returnTo = null } = {}) => {
     console.warn('[auth-callback-exit]', signedIn ? 'signed-in' : (notice ? 'refused' : 'to-login'));
     if (signedIn || notice) skipBootAutoLoginRef.current = true;
     if (notice) {
       try { useGameStore.setState({ sessionExpiredNotice: notice }); } catch { /* best-effort */ }
     }
-    try { window.history.replaceState({}, '', '/'); } catch { /* ignore */ }
+    // 2026-11-26 (ON-16) — back to the shared profile link the sign-in started
+    // from (`/?profile=<id>` only; the lobby opens it), else '/'.
+    try { window.history.replaceState({}, '', profileReturnPath(returnTo) || '/'); } catch { /* ignore */ }
     setIsOAuthCallback(false);
   };
   // Shared replay link — show viewer without requiring login

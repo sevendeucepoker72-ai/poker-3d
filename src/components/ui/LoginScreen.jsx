@@ -6,6 +6,7 @@ import { isKeepSignedIn, setKeepSignedIn } from '../../services/tokenStorage';
 import { deepLinkNewLinkOffered, DEEP_LINK_NEW_LINK_LABEL } from '../../services/deepLinkBootGate';
 import { PLAYER_APP } from '../../config';
 import CreateAccountLink from './CreateAccountLink';
+import { profileReturnPath } from '../../utils/profileTarget';
 import './LoginScreen.css';
 
 // 2026-10-07 — GUEST PLAY RETIRED (owner decision: nobody plays .online without
@@ -44,8 +45,12 @@ export default function LoginScreen() {
     // 2026-05-07 device-audit P0 — startLogin can throw synchronously
     // for crypto_unsupported / storage_unavailable. Catch and surface
     // instead of leaving the spinner forever.
+    // 2026-11-26 (ON-16) — a shared `?profile=<id>` link opened signed out is
+    // carried through the sign-in (only that exact shape; else no returnTo).
+    let returnTo = null;
+    try { returnTo = profileReturnPath(window.location.search || ''); } catch { returnTo = null; }
     Promise.resolve()
-      .then(() => startLogin())
+      .then(() => startLogin(returnTo ? { returnTo } : undefined))
       .catch((e) => {
         setLoading(false);
         setError(String(e?.message || e || 'Sign-in failed'));

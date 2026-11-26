@@ -265,6 +265,22 @@ function consumePending(state) {
   return null;
 }
 
+/**
+ * 2026-11-26 (ON-16) — the `returnTo` this sign-in flow was started with
+ * (stored in the pending map by startLogin), read WITHOUT consuming the entry
+ * (handleCallback still consumes it). Null when unknown. Callers validate it
+ * (utils/profileTarget.profileReturnPath: only `/?profile=<id>` is honoured).
+ */
+export function peekPendingReturnTo(state) {
+  if (!state) return null;
+  try {
+    const entry = readPendingMap()[state];
+    return entry && typeof entry.returnTo === 'string' ? entry.returnTo : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function startLogin({ prompt = null, returnTo = null } = {}) {
   // 2026-07-06 P2 auth fix — unregistered origin (e.g. sevendeucepoker.club):
   // bounce to the canonical origin instead of 400ing at the auth-server.

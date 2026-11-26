@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
 import { getSocket } from '../../services/socketService';
-import { handleCallback, getCallbackParams, clearCallbackParamsCache } from '../../services/authService';
+import { handleCallback, getCallbackParams, clearCallbackParamsCache, peekPendingReturnTo } from '../../services/authService';
+import { profileReturnPath } from '../../utils/profileTarget';
 import { setAuthToken, setOAuthItem, endTabScopedSignIn } from '../../services/tokenStorage';
 import { logAuthEvent } from '../../services/authEvents';
 import { runSocketLogin, isDefinitiveLoginFailure } from '../../services/socketAuth';
@@ -28,23 +29,38 @@ export default function AuthCallback({ onExit } = {}) {
   useEffect(() => {
     const { code, state, error, errorDescription } = getCallbackParams();
 
+    // 2026-11-26 (ON-16) — where this sign-in returns to: a shared profile
+    // link (`/?profile=<id>`) the visitor opened signed out, carried through
+    // the sign-in by LoginScreen / the cold-start silent sign-in (the pending
+    // map's returnTo, else main.jsx's oauth_silent_return_to). Only that exact
+    // shape is honoured (profileReturnPath); everything else returns to '/'.
+    let silentReturnTo = null;
+    try { silentReturnTo = sessionStorage.getItem('oauth_silent_return_to'); } catch { silentReturnTo = null; }
+    // read once: a later sign-in in this tab never reuses it
+    try { sessionStorage.removeItem('oauth_silent_return_to'); } catch { /* ignore */ }
+    const returnPath = profileReturnPath(peekPendingReturnTo(state))
+      || profileReturnPath(silentReturnTo)
+      || '/';
+
     // 2026-10-06 — the two ways out of this screen (see the props doc above).
     //
-    // reloadHome(): full page load at '/'. Used whenever we hold freshly stored
-    // tokens but the socket login did not complete: the fresh load's boot
-    // refresh path retries with them (HEAD's only exit, via its 25s timer).
+    // reloadHome(): full page load at '/' (ON-16: or the profile link). Used
+    // whenever we hold freshly stored tokens but the socket login did not
+    // complete: the fresh load's boot refresh path retries with them (HEAD's
+    // only exit, via its 25s timer).
     const reloadHome = () => {
       console.warn('[auth-callback-reload] leaving callback view via reload to /');
-      try { window.location.replace('/'); return; } catch { /* fall through */ }
-      try { window.location.href = '/'; return; } catch { /* fall through */ }
-      try { onExitRef.current?.(); } catch { /* ignore */ }
+      try { window.location.replace(returnPath); return; } catch { /* fall through */ }
+      try { window.location.href = returnPath; return; } catch { /* fall through */ }
+      try { onExitRef.current?.({ returnTo: returnPath }); } catch { /* ignore */ }
     };
     // exitCallback(): reset App's latch in place (no reload). Falls back to a
-    // reload if the parent did not pass onExit.
+    // reload if the parent did not pass onExit. ON-16: App puts the URL back
+    // to `returnTo` (the profile link, else '/'), and the lobby opens it.
     const exitCallback = (opts) => {
       const exit = onExitRef.current;
       if (typeof exit === 'function') {
-        try { exit(opts); return; } catch (err) { console.error('[auth-callback] onExit threw:', err); }
+        try { exit({ ...(opts || {}), returnTo: returnPath }); return; } catch (err) { console.error('[auth-callback] onExit threw:', err); }
       }
       reloadHome();
     };
@@ -81,7 +97,7 @@ export default function AuthCallback({ onExit } = {}) {
         try { logAuthEvent('silent_no_session', { error }); } catch {}
         try { clearCallbackParamsCache(); } catch {}
         try { sessionStorage.removeItem('oauth_silent_return_to'); } catch {}
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', returnPath);
         useGameStore.getState().setScreen('login');
         // 2026-10-06 — setScreen alone left this screen up forever (App
         // renders AuthCallback for as long as its latch is set).
@@ -97,7 +113,7 @@ export default function AuthCallback({ onExit } = {}) {
       setStatus(`Login failed: ${errorDescription || error}`);
       try { clearCallbackParamsCache(); } catch {}
       schedule(() => {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', returnPath);
         useGameStore.getState().setScreen('login');
         exitCallback();
       }, 2000);
@@ -117,7 +133,7 @@ export default function AuthCallback({ onExit } = {}) {
       try { logAuthEvent('login_failed', { reason: 'incomplete_callback' }); } catch {}
       try { clearCallbackParamsCache(); } catch {}
       schedule(() => {
-        window.history.replaceState({}, '', '/');
+        window.history.replaceState({}, '', returnPath);
         useGameStore.getState().setScreen('login');
         exitCallback();
       }, 2500);
@@ -130,7 +146,7 @@ export default function AuthCallback({ onExit } = {}) {
 
     // Scrub `code` + `state` from the URL bar immediately so they don't sit
     // in history / bookmarks / page title / referrer headers.
-    try { window.history.replaceState({}, '', '/'); } catch { /* ignore */ }
+    try { window.history.replaceState({}, '', returnPath); } catch { /* ignore */ }
 
     handleCallback(code, state)
       .then((tokens) => {
@@ -282,7 +298,7 @@ export default function AuthCallback({ onExit } = {}) {
         try { clearCallbackParamsCache(); } catch {}
         setStatus(`Authentication failed: ${err.message}`);
         schedule(() => {
-          window.history.replaceState({}, '', '/');
+          window.history.replaceState({}, '', returnPath);
           useGameStore.getState().setScreen('login');
           exitCallback();
         }, 3000);
