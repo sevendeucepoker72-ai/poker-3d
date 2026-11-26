@@ -49,6 +49,7 @@ import SessionTracker from './SessionTracker';
 import HandRangeChart from './HandRangeChart';
 import PostHandAnalysis from './PostHandAnalysis';
 import { recordHandStats, getOpponentStats } from '../../utils/opponentTracker';
+import { playerKeyOf } from '../../utils/playerKeys';
 // Sit & Go fix-all C5 — his own last hand (the bust hand) after a bust.
 import { lastOwnHandOf } from '../../utils/handLog';
 // Sit & Go fix-all F7 — a paid bust's place + prize line.
@@ -2368,7 +2369,19 @@ export default function GameHUD() {
     const rec = handHistories.length ? handHistories[handHistories.length - 1] : null;
     if (rec && rec.handNumber !== lastStatHandRef.current) {
       lastStatHandRef.current = rec.handNumber;
-      recordHandStats(rec, yourSeat);
+      // 2026-11-26 (ON-10) — stats are keyed by the player's public id: the
+      // record's own (newer server), else the live seat of THAT table
+      // (recordRowKey checks it still holds the same name).
+      let liveSeats = null;
+      try {
+        const ts = useTableStore.getState();
+        const tid = rec.tableId != null ? String(rec.tableId) : null;
+        const entry = tid && ts.activeTables && typeof ts.activeTables.get === 'function' ? ts.activeTables.get(tid) : null;
+        const src = (entry && entry.gameState)
+          || (!tid || (ts.gameState && String(ts.gameState.tableId) === tid) ? ts.gameState : null);
+        liveSeats = src && Array.isArray(src.seats) ? src.seats : null;
+      } catch { liveSeats = null; }
+      recordHandStats(rec, yourSeat, liveSeats);
     }
   }, [handHistories, yourSeat]);
 
@@ -2428,8 +2441,10 @@ export default function GameHUD() {
     const handler = (e) => {
       // 2026-10-23 — no opponent stats (a HUD) at a qualifier table.
       if (helpToolsOffRef.current) return;
-      const name = e.detail;
-      const stats = getOpponentStats(name);
+      // ON-10 — the seat sends { name, publicId } (an older dispatch: the name).
+      const d = e.detail;
+      const name = d && typeof d === 'object' ? d.name : d;
+      const stats = getOpponentStats(playerKeyOf(d && typeof d === 'object' ? d : { name }));
       setOpponentStats(stats && stats.hands > 0 ? { name, ...stats } : { name, hands: 0 });
       clearTimeout(opponentStatsTimerRef.current);
       opponentStatsTimerRef.current = setTimeout(() => setOpponentStats(null), 6000);

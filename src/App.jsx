@@ -679,7 +679,13 @@ function App() {
 
   // Wire up player notes callback from 3D scene
   useEffect(() => {
-    setOnOpenPlayerNotes((playerName) => setNotesPlayer(playerName));
+    // ON-10 — the seat's { name, publicId } (a plain name from an older caller):
+    // notes are keyed by the public id when the seat has one.
+    setOnOpenPlayerNotes((subject) => setNotesPlayer(
+      subject && typeof subject === 'object'
+        ? { name: subject.name, publicId: subject.publicId || null }
+        : (subject ? { name: subject, publicId: null } : null),
+    ));
     return () => setOnOpenPlayerNotes(null);
   }, []);
 
@@ -3734,7 +3740,8 @@ function App() {
         {/* Player Notes popup */}
         {notesPlayer && (
           <PlayerNotes
-            playerName={notesPlayer}
+            playerName={notesPlayer.name}
+            publicId={notesPlayer.publicId}
             onClose={() => setNotesPlayer(null)}
           />
         )}

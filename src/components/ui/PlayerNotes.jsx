@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { syncToServer } from '../../services/persistenceService';
-
-const STORAGE_KEY = 'app_poker_player_notes';
+import { playerKeyOf } from '../../utils/playerKeys';
+import { readPlayerNotes, writePlayerNotes, migratePlayerNote } from '../../services/playerNotesStorage';
 
 // R3 (APPUI-P3-7) — no red: Shark is blue (tags are stored by id, so old notes follow).
 export const COLOR_TAGS = [
@@ -15,58 +14,64 @@ export const COLOR_TAGS = [
 ];
 
 export function getNotesFromStorage() {
-  try {
-    return JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '{}');
-  } catch {
-    return {};
-  }
+  return readPlayerNotes();
 }
 
-export function getPlayerTag(playerName) {
+// 2026-11-26 (ON-10, contract online C10) — a note / colour tag belongs to the
+// PLAYER, not his name: key `pid:<publicId>` for a seat with the server's
+// public id, else the name (bots, older servers). A name-keyed note moves to
+// the `pid:` key the first time that seat is seen (never over an existing one),
+// so two players with the same name no longer share it.
+export function getPlayerTag(playerName, publicId = null) {
+  const key = playerKeyOf({ publicId, name: playerName });
+  if (!key) return null;
   const notes = getNotesFromStorage();
-  const entry = notes[playerName];
+  const entry = notes[key];
   if (!entry) return null;
   return typeof entry === 'object' ? entry : { note: entry, color: null };
 }
 
 function saveNotesToStorage(notes) {
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
-  syncToServer();
+  writePlayerNotes(notes);
 }
 
-export default function PlayerNotes({ playerName, onClose }) {
+export default function PlayerNotes({ playerName, publicId = null, onClose }) {
   const [note, setNote] = useState('');
   const [selectedColor, setSelectedColor] = useState(null);
   const [saved, setSaved] = useState(false);
+  const noteKey = playerKeyOf({ publicId, name: playerName });
 
   useEffect(() => {
-    const entry = getPlayerTag(playerName);
+    migratePlayerNote(playerName, publicId);
+    const entry = getPlayerTag(playerName, publicId);
     setNote(entry?.note || '');
     setSelectedColor(entry?.color || null);
     setSaved(false);
-  }, [playerName]);
+  }, [playerName, publicId]);
 
   const handleSave = useCallback(() => {
+    if (!noteKey) return;
     const notes = getNotesFromStorage();
     if (note.trim() || selectedColor) {
-      notes[playerName] = { note: note.trim(), color: selectedColor };
+      notes[noteKey] = { note: note.trim(), color: selectedColor };
     } else {
-      delete notes[playerName];
+      delete notes[noteKey];
     }
     saveNotesToStorage(notes);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
-  }, [playerName, note, selectedColor]);
+  }, [noteKey, note, selectedColor]);
 
   const handleDelete = useCallback(() => {
+    if (!noteKey) return;
     const notes = getNotesFromStorage();
-    delete notes[playerName];
+    delete notes[noteKey];
     saveNotesToStorage(notes);
     setNote('');
     setSelectedColor(null);
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
-  }, [playerName]);
+  }, [noteKey]);
 
   if (!playerName) return null;
 

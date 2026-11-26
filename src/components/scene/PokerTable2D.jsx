@@ -16,8 +16,10 @@ import { getSocket } from '../../services/socketService';
 // tournament broadcast page draws the same card; no behaviour change here.
 import Card2D from './Card2D';
 import { getPlayerTag, COLOR_TAGS } from '../ui/PlayerNotes';
+import { migratePlayerNote } from '../../services/playerNotesStorage';
 import { getRankInfo } from '../ui/RankBadge';
 import { getOpponentStats } from '../../utils/opponentTracker';
+import { playerKeyOf } from '../../utils/playerKeys';
 // 2026-10-23 (owner: "Turn all off") — no VPIP/PFR seat stats at a qualifier table.
 import { helpToolsOffAt } from '../../utils/qualifierHelpTools';
 import { useAvatar, PlayerAvatar } from '../../hooks/useAvatar';
@@ -385,6 +387,15 @@ const SeatPod = memo(function SeatPod({
   // R1 (AUTH-6) — always a string here, whatever the frame carried.
   const name = safeName(playerName || _name || '', '');
   const lastAction = typeof rawLastAction === 'string' ? rawLastAction : null;
+  // 2026-11-26 (ON-10, contract online C10) — the seat account's opaque public
+  // id (null for AI / account-less seats): his notes, colour tag and HUD stats
+  // are keyed by it (else the name). A note kept under the name moves to it
+  // the first time this seat is seen. Above the early return (hook order).
+  const seatPublicId = serverSeat?.publicId || null;
+  useEffect(() => {
+    if (isMyPlayer || !name || !seatPublicId) return;
+    try { migratePlayerNote(name, seatPublicId); } catch { /* best-effort */ }
+  }, [isMyPlayer, name, seatPublicId]);
   // Show a small red badge on any seat currently owing dead blinds, so
   // observers can instantly see who skipped their turn and why they
   // aren't being dealt in. Only render if owed > 0 (non-null missedBlind
@@ -565,11 +576,11 @@ const SeatPod = memo(function SeatPod({
     : nameInitial(name);
 
   // ── Nameplate enrichment data ──────────────────────────────
-  const tag    = !isMyPlayer && name ? getPlayerTag(name) : null;
+  const tag    = !isMyPlayer && name ? getPlayerTag(name, seatPublicId) : null;
   const tagDef = tag?.color ? COLOR_TAGS.find(t => t.id === tag.color) : null;
 
   // 2026-10-23 — `hideStats`: a qualifier table (help tools off), no HUD stats.
-  const stats     = !isMyPlayer && name && !hideStats ? getOpponentStats(name) : null;
+  const stats     = !isMyPlayer && name && !hideStats ? getOpponentStats(playerKeyOf({ publicId: seatPublicId, name })) : null;
   const showStats = stats && stats.hands >= 5;
 
   const rankInfo = serverSeat?.rank ? getRankInfo(serverSeat.rank) : null;
@@ -602,8 +613,10 @@ const SeatPod = memo(function SeatPod({
       onMouseLeave={() => setHovered(false)}
       onClick={() => {
         if (!isMyPlayer && name) {
-          if (onClickNameplate) onClickNameplate(name);
-          window.dispatchEvent(new CustomEvent('viewOpponentStats', { detail: name }));
+          // ON-10 — the player, by public id when the seat has one.
+          const subject = { name, publicId: seatPublicId };
+          if (onClickNameplate) onClickNameplate(subject);
+          window.dispatchEvent(new CustomEvent('viewOpponentStats', { detail: subject }));
         }
       }}
     >
@@ -1304,8 +1317,9 @@ export default function PokerTable2D() {
   // registered after this component mounted. Do NOT add `_onOpenPlayerNotes`
   // to the deps array: it's not a React value and the lint rule would never
   // flag it anyway.
+  // ON-10 — called with the seat's `{ name, publicId }`.
   const onClickNameplate = useCallback(
-    (playerName) => { if (_onOpenPlayerNotes) _onOpenPlayerNotes(playerName); },
+    (subject) => { if (_onOpenPlayerNotes) _onOpenPlayerNotes(subject); },
     []
   );
 

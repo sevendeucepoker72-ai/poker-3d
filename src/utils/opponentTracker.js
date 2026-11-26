@@ -6,11 +6,18 @@
  * the server never sent, so 3-bet/cbet/AF never accumulated).
  *
  * Persists stats in sessionStorage.
+ *
+ * 2026-11-26 (ON-10, contract online C10) — keyed by the player, not his name:
+ * `pid:<publicId>` (utils/playerKeys.js: the record row's publicId, else the
+ * live seat's publicId at that index when it still holds the same name), else
+ * the name (bots, older records). Two players called "Player" no longer share
+ * one line of stats. Look stats up with getOpponentStats(playerKeyOf(seat)).
  */
+import { recordRowKey } from './playerKeys.js';
 
 const STORAGE_KEY = 'app_poker_opponent_stats';
 
-// In-memory Map: playerName -> {
+// In-memory Map: player key (`pid:<publicId>` or a name) -> {
 //   handsObserved, vpipCount, pfrCount,
 //   threeBetCount, threeBetOppCount, foldToCbetCount, cbetFaced,
 //   aggressiveActions, callActions
@@ -47,13 +54,13 @@ function emptyStats() {
 }
 
 /**
- * Get stats for a specific opponent.
+ * Get stats for a specific opponent, by his key (playerKeys.playerKeyOf).
  * @returns {{ vpip, pfr, threeBet, foldToCbet, af, hands }}
  *   vpip/pfr/threeBet/foldToCbet are percentages (0-100) or null when there's
  *   no opportunity sample yet (HUD renders "--"). af is a ratio.
  */
-export function getOpponentStats(playerName) {
-  const s = statsMap.get(playerName);
+export function getOpponentStats(playerKey) {
+  const s = playerKey ? statsMap.get(playerKey) : null;
   if (!s || s.handsObserved === 0) {
     return { vpip: 0, pfr: 0, threeBet: null, foldToCbet: null, af: 0, hands: 0 };
   }
@@ -93,10 +100,12 @@ const isFlop = (a) => streetOf(a) === 'flop';
  * Record a completed hand's data for all opponents from a handHistory record.
  *
  * @param {object} record - handHistory record:
- *   { players: [{seatIndex, name, folded}], actionLog: [{seatIndex, playerName, action, street}] }
+ *   { players: [{seatIndex, name, folded, publicId?}], actionLog: [{seatIndex, playerName, action, street}] }
  * @param {number} mySeatIndex - the local player's seat index (excluded)
+ * @param {Array} [liveSeats] - THAT table's live gameState seats (publicId
+ *   fallback for a record without one; ON-10)
  */
-export function recordHandStats(record, mySeatIndex) {
+export function recordHandStats(record, mySeatIndex, liveSeats = null) {
   if (!record) return;
   const players = record.players || [];
   const log = record.actionLog || [];
@@ -158,15 +167,15 @@ export function recordHandStats(record, mySeatIndex) {
     else if (e.kind === 'call') callBySeat.set(e.seat, (callBySeat.get(e.seat) || 0) + 1);
   }
 
-  // ── Commit per opponent (keyed by name; seat→name via record.players) ──
+  // ── Commit per opponent (keyed by player: pid:<publicId>, else the name) ──
   for (const p of players) {
     const seat = p.seatIndex;
     if (seat === mySeatIndex) continue;
-    const name = p.name || p.playerName;
-    if (!name) continue;
+    const key = recordRowKey(p, liveSeats);
+    if (!key) continue;
 
-    if (!statsMap.has(name)) statsMap.set(name, emptyStats());
-    const s = statsMap.get(name);
+    if (!statsMap.has(key)) statsMap.set(key, emptyStats());
+    const s = statsMap.get(key);
 
     s.handsObserved += 1;
     if (vpip.has(seat)) s.vpipCount += 1;
