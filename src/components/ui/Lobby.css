@@ -2121,6 +2121,46 @@
 }
 .upc-name-input:focus { border-bottom-color: #ffd24a; }
 .upc-name-input::placeholder { color: #555; }
+
+/* ON-5 (2026-11-26) — the account name, read-only, with "Change name" (the
+   real rename). Replaces the two editable "Your name" boxes. Blue + gold. */
+.lobby-account-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+.lobby-account-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 2px 0 3px;
+}
+.lobby-account-name--large {
+  font-size: 1.15rem;
+}
+.lobby-change-name-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid rgba(120, 160, 255, 0.45);
+  border-radius: 6px;
+  background: rgba(30, 58, 138, 0.35);
+  color: #ffd24a;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.lobby-change-name-btn:hover,
+.lobby-change-name-btn:focus-visible {
+  border-color: #ffd24a;
+}
 .upc-level-row {
   display: flex;
   align-items: center;

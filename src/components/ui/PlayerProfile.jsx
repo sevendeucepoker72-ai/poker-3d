@@ -123,8 +123,10 @@ export default function PlayerProfile({ target, socket, onClose, onViewReplay })
   const [friendState, setFriendState] = useState(null); // { ok, text, pending }
   const [showAllAchievements, setShowAllAchievements] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [editingName, setEditingName] = useState(false);
-  const [nameInput, setNameInput] = useState('');
+  // 2026-11-26 (ON-5) — the lobby's "Change name" opens his own profile with
+  // the rename already open (`{ own: true, editName: true }`).
+  const [editingName, setEditingName] = useState(() => ownByTarget && target?.editName === true);
+  const [nameInput, setNameInput] = useState(() => (ownByTarget && target?.editName === true ? String(myName || '') : ''));
   const [nameError, setNameError] = useState('');
   const [savingName, setSavingName] = useState(false);
   const [localName, setLocalName] = useState(null); // optimistic override after a rename

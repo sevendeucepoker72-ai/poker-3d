@@ -322,7 +322,10 @@ function SwipeCards({ cards }) {
 }
 
 // ─── Smart Table Recommendation ───
-function RecommendCard({ tables, playerChips, nameInput, connected, onJoin }) {
+// 2026-11-26 (ON-5) — no Join button depends on a typed name any more (a
+// cleared lobby name box used to disable every one of them with no hint; the
+// game server seats a signed-in player under his account name anyway).
+function RecommendCard({ tables, playerChips, connected, onJoin }) {
   // R2 (C1) — joinable tables only: never a full one, never one the wallet
   // cannot cover (pickBestMatch).
   const rec = useMemo(() => pickBestMatch(tables, playerChips), [tables, playerChips]);
@@ -337,7 +340,7 @@ function RecommendCard({ tables, playerChips, nameInput, connected, onJoin }) {
           <div className="recommend-card-name">{rec.tableName}</div>
           <div className="recommend-card-sub">{rec.smallBlind}/{rec.bigBlind} blinds · {open} seat{open !== 1 ? 's' : ''} open · {(rec.minBuyIn || 0).toLocaleString()} min</div>
         </div>
-        <button className="recommend-card-btn" onClick={() => onJoin(rec)} disabled={!nameInput.trim() || !connected}>
+        <button className="recommend-card-btn" onClick={() => onJoin(rec)} disabled={!connected}>
           Join →
         </button>
       </div>
@@ -624,7 +627,7 @@ function InlineLeaderboard({ onOpenProfile }) {
 // Gameplay audit F151 (2026-10-21) — each card states what Play takes from the
 // wallet (the server's buy-ins; a Spin & Go entry is a fee, its prize a
 // multiple of it). Nothing on the cards said it before.
-function QuickGamesGrid({ nameInput, connected, onHeadsUp, onSpinGo, onAllIn }) {
+function QuickGamesGrid({ connected, onHeadsUp, onSpinGo, onAllIn }) {
   return (
     <div className="quick-games-grid">
       <div className="quick-game-card quick-game-headsup">
@@ -637,7 +640,7 @@ function QuickGamesGrid({ nameInput, connected, onHeadsUp, onSpinGo, onAllIn }) 
         <button
           className="btn-quick-game"
           onClick={onHeadsUp}
-          disabled={!nameInput.trim() || !connected}
+          disabled={!connected}
         >
           Play
         </button>
@@ -652,7 +655,7 @@ function QuickGamesGrid({ nameInput, connected, onHeadsUp, onSpinGo, onAllIn }) 
         <button
           className="btn-quick-game"
           onClick={onSpinGo}
-          disabled={!nameInput.trim() || !connected}
+          disabled={!connected}
         >
           Play
         </button>
@@ -667,7 +670,7 @@ function QuickGamesGrid({ nameInput, connected, onHeadsUp, onSpinGo, onAllIn }) 
         <button
           className="btn-quick-game"
           onClick={onAllIn}
-          disabled={!nameInput.trim() || !connected}
+          disabled={!connected}
         >
           Play
         </button>
@@ -685,7 +688,7 @@ function QuickGamesGrid({ nameInput, connected, onHeadsUp, onSpinGo, onAllIn }) 
 // joinable (an open seat the wallet can cover).
 const TABLE_PAGE_SIZE = 20;
 
-function TableListSection({ tables, connected, nameInput, variantFilter, setVariantFilter, searchText, setSearchText, stakesFilter, setStakesFilter, seatsFilter, setSeatsFilter, onJoinTable, onWatch, playerChips }) {
+function TableListSection({ tables, connected, variantFilter, setVariantFilter, searchText, setSearchText, stakesFilter, setStakesFilter, seatsFilter, setSeatsFilter, onJoinTable, onWatch, playerChips }) {
   const [hoveredTableId, setHoveredTableId] = useState(null);
   const [visibleCount, setVisibleCount] = useState(TABLE_PAGE_SIZE);
   const [sortBy, setSortBy] = useState('players'); // 'players' | 'pot' | 'blinds'
@@ -872,7 +875,7 @@ function TableListSection({ tables, connected, nameInput, variantFilter, setVari
               <button
                 className="btn-primary"
                 onClick={() => onJoinTable(table)}
-                disabled={!nameInput.trim() || full || !affordable}
+                disabled={full || !affordable}
               >
                 {full ? 'Full' : 'Join'}
               </button>
@@ -901,7 +904,6 @@ function TableListSection({ tables, connected, nameInput, variantFilter, setVari
 export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = null, onPwaActionConsumed = null, waitlistContext = null, onOpenProducer = null }) {
   const setScreen = useGameStore((s) => s.setScreen);
   const playerName = useGameStore((s) => s.playerName);
-  const setPlayerName = useGameStore((s) => s.setPlayerName);
   const chips = useGameStore((s) => s.chips);
   const avatar = useGameStore((s) => s.avatar);
 
@@ -937,7 +939,14 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
   // progressStore if gameStore hasn't been populated yet.
   const chipCount = (typeof chips === 'number') ? chips : (progress?.chips ?? 0);
 
-  const [nameInput, setNameInput] = useState(playerName);
+  // 2026-11-26 (ON-5) — the lobby shows the ACCOUNT name read-only with a
+  // "Change name" button (the profile's real rename, setDisplayName). The two
+  // editable "Your name" boxes only changed this tab's local name: others
+  // kept seeing the old one (the game server seats a signed-in player under
+  // his account name), and clearing a box disabled every Join with no hint.
+  // Joins send the account name (the server ignores it for a signed-in socket).
+  const accountName = (typeof playerName === 'string' && playerName.trim()) || '';
+  const joinName = accountName || 'Player';
 
   // #1 (audit) — screen transition race guard.
   // Instead of immediately swapping to 'table' the instant we emit a join
@@ -1504,23 +1513,22 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
   // seatIndex -1 (the server picks an open seat) instead of a picker that
   // would show every seat as open.
   const joinListedTable = (tbl, seatIndex) => {
-    setPlayerName(nameInput.trim());
     beginJoin('Joining table…', () => {
       // expectedVariant: the server refuses (variant_mismatch) instead of
       // seating us at a table whose variant changed since the list was drawn.
-      joinTable(tbl.tableId, nameInput.trim(), seatIndex, tbl.minBuyIn || 1000, avatar, tbl.variant || 'texas-holdem');
+      joinTable(tbl.tableId, joinName, seatIndex, tbl.minBuyIn || 1000, avatar, tbl.variant || 'texas-holdem');
     }, { tableId: tbl.tableId, wantSeat: seatIndex });
   };
 
   const handleJoinTable = (table) => {
-    if (!nameInput.trim() || !table) return;
+    if (!table) return;
     if (!table.seatsKnown) { joinListedTable(table, -1); return; }
     setSeatPickerTableId(table.tableId);
   };
 
   const handleSeatSelected = (seatIndex) => {
     const tbl = seatPickerTableId ? listTables.find((t) => t.tableId === seatPickerTableId) : null;
-    if (!nameInput.trim() || !tbl) return;
+    if (!tbl) return;
     if (seatIndex >= 0) {
       try { sessionStorage.setItem(prefSeatKey(tbl), String(seatIndex)); } catch { /* ignore */ }
     }
@@ -1533,37 +1541,32 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
   // true only the first time (it then clears the action and the ?action= URL
   // parameter), so a later Lobby mount (Back to Lobby) never auto-joins again.
   useEffect(() => {
-    if (!pwaAction || !connected || !nameInput.trim()) return;
+    if (!pwaAction || !connected) return;
     if (typeof onPwaActionConsumed === 'function' && onPwaActionConsumed('used') === false) return;
-    const name = nameInput.trim();
-    setPlayerName(name);
+    const name = joinName;
     if (pwaAction === 'quickplay') beginJoin('Finding a game…', () => quickPlay(name, avatar));
     else if (pwaAction === 'spingo') beginJoin('Finding a Spin & Go…', () => quickSpinGo(name, avatar));
-  }, [pwaAction, connected, nameInput]); // eslint-disable-line
+  }, [pwaAction, connected]); // eslint-disable-line
 
   const handleQuickPlay = () => {
-    if (!nameInput.trim()) return;
-    setPlayerName(nameInput.trim());
-    beginJoin('Finding a game…', () => quickPlay(nameInput.trim(), avatar));
+    beginJoin('Finding a game…', () => quickPlay(joinName, avatar));
   };
 
   const handleQuickHeadsUp = () => {
-    if (!nameInput.trim()) return;
-    setPlayerName(nameInput.trim());
-    beginJoin('Finding a heads-up match…', () => quickHeadsUp(nameInput.trim()));
+    beginJoin('Finding a heads-up match…', () => quickHeadsUp(joinName));
   };
 
   const handleQuickSpinGo = () => {
-    if (!nameInput.trim()) return;
-    setPlayerName(nameInput.trim());
-    beginJoin('Finding a Spin & Go…', () => quickSpinGo(nameInput.trim()));
+    beginJoin('Finding a Spin & Go…', () => quickSpinGo(joinName));
   };
 
   const handleQuickAllInOrFold = () => {
-    if (!nameInput.trim()) return;
-    setPlayerName(nameInput.trim());
-    beginJoin('Finding an All-In or Fold game…', () => quickAllInOrFold(nameInput.trim()));
+    beginJoin('Finding an All-In or Fold game…', () => quickAllInOrFold(joinName));
   };
+
+  // ON-5 — "Change name" opens his own profile with the rename open (the real
+  // rename: setDisplayName, its rules, its 10 s answer — ON-9).
+  const openNameChange = () => setProfileTarget({ own: true, editName: true });
 
   const handleWatch = (tableId) => {
     // Spectator mode doesn't produce a `yourSeat` so we DO transition directly.
@@ -1654,12 +1657,15 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
             >
               {avatar?.photo
                 ? <img src={avatar.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%', display: 'block' }} />
-                : (nameInput || 'P').charAt(0).toUpperCase()
+                : (accountName || 'P').charAt(0).toUpperCase()
               }
             </div>
           </ProgressRing>
           <div className="upc-identity">
-            <input className="upc-name-input" value={nameInput} onChange={(e) => setNameInput(e.target.value)} placeholder="Your name" maxLength={20} />
+            <div className="lobby-account-name-row">
+              <span className="lobby-account-name" title="Your name at the tables">{accountName || 'Player'}</span>
+              <button type="button" className="lobby-change-name-btn" onClick={openNameChange}>Change name</button>
+            </div>
             <div className="upc-level-row">
               <span className="lobby-player-level">Level {currentLevel}</span>
               <span className="upc-xp">{currentXP.toLocaleString()} / {xpToNextLevel.toLocaleString()} XP</span>
@@ -1769,7 +1775,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
           <div className="return-banner">
             <span className="return-banner-icon">👋</span>
             <div className="return-banner-text">
-              <div className="return-banner-title">Welcome back, {nameInput || 'Player'}!</div>
+              <div className="return-banner-title">Welcome back, {accountName || 'Player'}!</div>
               <div className="return-banner-sub">You last played over 24h ago · {chipCount.toLocaleString()} chips waiting</div>
             </div>
             <button className="return-banner-dismiss" onClick={() => setReturnBannerDismissed(true)}>✕</button>
@@ -1802,7 +1808,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
         <SwipeCards cards={[playerCard, rankCard, sessionCard]} />
 
         {/* Smart recommendation (upgrade #3) */}
-        <RecommendCard tables={listTables} playerChips={chipCount} nameInput={nameInput} connected={connected} onJoin={handleJoinTable} />
+        <RecommendCard tables={listTables} playerChips={chipCount} connected={connected} onJoin={handleJoinTable} />
 
         {/* Hero CTA block */}
         <div className="lobby-cta-block" ref={quickPlayRef}>
@@ -1811,7 +1817,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
               ↩ Return to Table
             </button>
           ) : (
-            <button className="btn-quick-play btn-quick-play--hero" onClick={handleQuickPlay} disabled={!nameInput.trim() || !connected}>
+            <button className="btn-quick-play btn-quick-play--hero" onClick={handleQuickPlay} disabled={!connected}>
               ⚡ QUICK PLAY
             </button>
           )}
@@ -1857,7 +1863,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
 
         {/* Quick Games */}
         <SectionHeader>Quick Games</SectionHeader>
-        <QuickGamesGrid nameInput={nameInput} connected={connected} onHeadsUp={handleQuickHeadsUp} onSpinGo={handleQuickSpinGo} onAllIn={handleQuickAllInOrFold} />
+        <QuickGamesGrid connected={connected} onHeadsUp={handleQuickHeadsUp} onSpinGo={handleQuickSpinGo} onAllIn={handleQuickAllInOrFold} />
 
         {/* Tournaments */}
         <SectionHeader>Tournaments</SectionHeader>
@@ -1876,7 +1882,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
       {/* Sticky Quick Play bar */}
       {showStickyPlay && activeTab === 'home' && !isSeated && (
         <div className="lobby-sticky-play">
-          <button className="btn-quick-play btn-quick-play--sticky" onClick={handleQuickPlay} disabled={!nameInput.trim() || !connected}>
+          <button className="btn-quick-play btn-quick-play--sticky" onClick={handleQuickPlay} disabled={!connected}>
             ⚡ QUICK PLAY
           </button>
         </div>
@@ -1897,7 +1903,6 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
       <TableListSection
         tables={listTables}
         connected={connected}
-        nameInput={nameInput}
         variantFilter={variantFilter}
         setVariantFilter={setVariantFilter}
         searchText={searchText}
@@ -1915,7 +1920,6 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
       {/* Quick Games */}
       <SectionHeader>Quick Games</SectionHeader>
       <QuickGamesGrid
-        nameInput={nameInput}
         connected={connected}
         onHeadsUp={handleQuickHeadsUp}
         onSpinGo={handleQuickSpinGo}
@@ -2075,19 +2079,13 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
         <div className="lobby-profile-banner" style={profileBannerStyle(progress)} />
         <div className="lobby-profile-card lobby-profile-card--with-banner">
           <div className="lobby-profile-avatar lobby-profile-avatar--overlap" style={{ background: 'transparent', overflow: 'hidden' }}>
-            <PlayerAvatar avatarRef={ownAvatarRef} name={nameInput || playerName} size={72} style={{ border: '3px solid #16162e' }} />
+            <PlayerAvatar avatarRef={ownAvatarRef} name={accountName} size={72} style={{ border: '3px solid #16162e' }} />
           </div>
           <div className="lobby-profile-details">
-            <div className="lobby-profile-name">
-              <input
-                type="text"
-                placeholder="Enter your name..."
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-                className="name-input"
-                maxLength={20}
-                style={{ width: '180px' }}
-              />
+            {/* ON-5 — his account name, read-only; Change name opens the real rename. */}
+            <div className="lobby-profile-name lobby-account-name-row">
+              <span className="lobby-account-name lobby-account-name--large" title="Your name at the tables">{accountName || 'Player'}</span>
+              <button type="button" className="lobby-change-name-btn" onClick={openNameChange}>Change name</button>
             </div>
             <div className="lobby-profile-level">Level {currentLevel}</div>
             <div className="lobby-profile-xp-bar">
@@ -2527,7 +2525,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
       {/* Top Bar - always visible */}
       <div className="lobby-top-bar">
         <div className="lobby-top-bar-left">
-          <span className="lobby-top-bar-name">{nameInput || 'Player'}</span>
+          <span className="lobby-top-bar-name">{accountName || 'Player'}</span>
           {/* Animated chip counter */}
           <span className={`lobby-top-bar-chips ${chipsPulse ? 'lobby-chips--pulse' : ''}`}>
             🪙 {animatedChips.toLocaleString()}
@@ -2626,7 +2624,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
       {showCreateTable && (
         <CreateTableModal
           onClose={() => setShowCreateTable(false)}
-          playerName={nameInput.trim() || 'Guest'}
+          playerName={accountName || 'Guest'}
           avatar={avatar}
         />
       )}
