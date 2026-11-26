@@ -35,12 +35,9 @@
  *      retry — but KEEPS the token (T5, CONTRACTS.md C5: the server never
  *      consumes it on that refusal, and the guest may still go to a different
  *      account). A transport failure (no answer) or not_signed_in keeps it,
- *      so a "Yes" that never reached the server is not lost. Sign-out: the
- *      player's own Sign Out of an account forgets it when it is unbound or
- *      bound to THAT account (the next person on the device is never offered
- *      it) — never a token bound to another account, which stays for that
- *      account (U6); a silent teardown — session expired, peer-tab sign-out —
- *      keeps it, with its binding (gameStore.logout / tearDownSession,
+ *      so a "Yes" that never reached the server is not lost. Sign-out: since
+ *      2026-11-26 (ON-12, below) no Sign Out forgets it — it keeps its
+ *      binding (gameStore.logout / tearDownSession,
  *      tokenStorage.clearStashedGuestCredentialOnSignOut).
  *
  * The server may answer either with a socket.io acknowledgement or on the
@@ -48,11 +45,22 @@
  * (server without the handler), nothing is shown and the token is kept for a
  * later sign-in.
  */
+//
+// 2026-11-26 (ON-12, contract online C12, DEC-22; owner: "keep the key until
+// explicitly declined"): the offer says WHOSE guest progress it is (peek
+// `displayName`, "a guest account" when an older server sends none) and has
+// "This is not mine" (notMineGuestCarryOver): it neither binds nor forgets the
+// key, it only records `{userId, tokenTail}` on this device so THIS account is
+// not asked again about that guest. A Sign Out no longer forgets the key
+// (tokenStorage.clearStashedGuestCredentialOnSignOut); only "Yes, leave it
+// behind" or a definitive server answer does. `carry_over_closed` (the server
+// stops carry-overs after March 31, 2027) is definitive: the key is forgotten.
 import { create } from 'zustand';
 import {
   getAuthToken, isLegacyLocalToken, getStashedGuestCredential, clearStashedGuestCredential,
-  getStashedGuestDeferredBy, deferGuestCredentialFor,
+  getStashedGuestDeferredBy, deferGuestCredentialFor, isGuestNotMineFor, recordGuestNotMine,
 } from './tokenStorage';
+import { guestShownName, GUEST_CARRY_CLOSED_TEXT } from '../utils/guestCarryText';
 import { getSocket } from './socketService';
 import { newRequestId } from './socketAuth';
 import { awaitCurrentReauth } from './socketReauth';
@@ -74,6 +82,9 @@ const REAUTH_WAIT_CAP_MS = 20_000;
 // Server answers that settle the question for good: forget the guest token.
 const FORGET_TOKEN = new Set([
   'invalid_guest_token', 'not_a_guest', 'already_claimed', 'same_account',
+  // ON-12 / DEC-22 — carry-overs end after March 31, 2027 (poker-server
+  // GUEST_CARRY_OVER_CLOSES_AT_ISO): the key can never be used again.
+  'carry_over_closed',
 ]);
 // already_claimed_by_account (2026-10-09, contract C5 R2): at most ONE guest
 // carry-over per American Pub Poker account — THIS account already brought
@@ -94,6 +105,7 @@ const DEFINITIVE_TEXT = {
   already_claimed: 'That guest progress has already been brought over.',
   same_account: 'That progress is already on this account.',
   already_claimed_by_account: 'Your account has already brought over guest progress once — only one guest account can be carried over per account.',
+  carry_over_closed: GUEST_CARRY_CLOSED_TEXT,
 };
 
 /**
@@ -212,6 +224,8 @@ export async function maybeOfferGuestCarryOver({ attempt = 0 } = {}) {
     return;
   }
   if (_inFlight || (attempt === 0 && _decidedKey === key)) return;
+  // ON-12 — this account said "This is not mine" about this guest: never asked again.
+  if (isGuestNotMineFor(st.userId, guestToken)) return;
 
   _inFlight = true;
   try {
@@ -234,6 +248,8 @@ export async function maybeOfferGuestCarryOver({ attempt = 0 } = {}) {
           level: num(r.level),
           achievements: achievementsCount(r),
           stars: num(r.stars),
+          // ON-12 — whose guest progress it is (null: an older server sent none)
+          displayName: guestShownName(r),
         },
       });
       try { console.warn('[guest-carry] offering guest progress carry-over'); } catch { /* ignore */ }
@@ -336,6 +352,23 @@ export function postponeGuestCarryOver() {
 }
 // Back-compat name (closing a result / retryable failure).
 export const dismissGuestCarryOver = postponeGuestCarryOver;
+
+/**
+ * ON-12 — "This is not mine": hide the offer and remember, on this device, that
+ * THIS account is not that guest (it is not asked again about that guest
+ * token). The key is neither bound to this account nor forgotten: it stays for
+ * the guest's real owner.
+ */
+export function notMineGuestCarryOver() {
+  const ui = useGuestCarryStore.getState();
+  if (ui.phase !== 'offer') return;
+  const token = _offerToken || getStashedGuestCredential();
+  let recorded = false;
+  try { recorded = recordGuestNotMine(useGameStore.getState().userId, token); } catch { /* keep it simple */ }
+  _offerToken = null;
+  setUi({ phase: 'idle', offer: null, message: null, retryable: false });
+  try { console.warn(`[guest-carry] not mine — key kept for its owner${recorded ? '' : ' (not recorded)'}`); } catch { /* ignore */ }
+}
 
 /** "Don't bring it over" — ask for confirmation first; nothing is forgotten yet. */
 export function askDeclineGuestCarryOver() {

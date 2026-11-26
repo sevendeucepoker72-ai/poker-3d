@@ -1,8 +1,10 @@
 import {
   useGuestCarryStore, acceptGuestCarryOver, postponeGuestCarryOver,
   askDeclineGuestCarryOver, cancelDeclineGuestCarryOver, confirmDeclineGuestCarryOver,
+  notMineGuestCarryOver,
 } from '../../services/guestCarryOver';
 import { useLiveTableOverlayStore } from '../../store/liveTableOverlayStore';
+import { guestOwnerLine, GUEST_NOT_MINE_TEXT } from '../../utils/guestCarryText';
 
 /**
  * One-time offer to carry a retired guest account's chips + progress over to
@@ -17,6 +19,11 @@ import { useLiveTableOverlayStore } from '../../store/liveTableOverlayStore';
  * only key to those chips, so a mis-tap beside "Yes" must never lose them.
  *
  * Blue + gold, never red (owner preference).
+ *
+ * 2026-11-26 (ON-12, contract online C12) — on a shared device the offer went
+ * to whoever signed in first: it now says WHOSE guest progress it is
+ * ("Guest progress from <name>") and offers "This is not mine", which neither
+ * takes, binds nor forgets the key (this account is just not asked again).
  */
 export default function GuestCarryOverPrompt() {
   const phase = useGuestCarryStore((s) => s.phase);
@@ -61,12 +68,16 @@ export default function GuestCarryOverPrompt() {
   if (asking) {
     body = (
       <>
+        <div className="guest-carry-owner" style={{ color: '#cfe0ff', fontWeight: 600, fontSize: 12.5, marginBottom: 6 }}>
+          {guestOwnerLine(offer)}
+        </div>
         <div style={{ color: '#ffd24a', fontWeight: 700, fontSize: 15, lineHeight: 1.4 }}>
           {question}
         </div>
         <div style={{ marginTop: 8, fontSize: 12.5, color: '#cfe0ff', lineHeight: 1.45 }}>
-          You played as a guest on this device before. Those chips and that progress can move to
-          your American Pub Poker account — one time only.
+          Someone played as a guest on this device before. If that was you, those chips and that
+          progress can move to your American Pub Poker account — one time only. If it was someone
+          else, tap &ldquo;{GUEST_NOT_MINE_TEXT}&rdquo;.
           {extras.length > 0 && <> Includes {extras.join(' and ')}.</>}
         </div>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 14 }}>
@@ -90,7 +101,15 @@ export default function GuestCarryOverPrompt() {
           </button>
         </div>
         {!claiming && (
-          <div style={{ marginTop: 10 }}>
+          <div style={{ marginTop: 10, display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="guest-carry-not-mine"
+              onClick={notMineGuestCarryOver}
+              style={linkBtn}
+            >
+              {GUEST_NOT_MINE_TEXT}
+            </button>
             <button
               type="button"
               className="guest-carry-decline"

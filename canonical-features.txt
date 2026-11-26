@@ -1682,3 +1682,8 @@ A name cannot look like a phone number. Use fewer than 7 digits.
 # rename); no Join / Quick Play button depends on a typed name any more.
 lobby-account-name
 lobby-change-name-btn
+# ON-12 (2026-11-26, DEC-22): the guest carry-over offer says whose guest progress it is and has "This is
+# not mine" (no bind, no forget); a Sign Out keeps the key; carry_over_closed (after 2027-03-31) forgets it.
+guest-carry-not-mine
+Guest progress from
+carry_over_closed

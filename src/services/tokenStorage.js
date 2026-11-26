@@ -561,22 +561,73 @@ export function clearStashedGuestCredential() {
 
 /**
  * T7 / U6 (2026-10-09) — the explicit Sign Out of the account `userId` (local
- * user id): forget the set-aside guest token ONLY when it is unbound or bound
- * to `userId` itself. A token another account put off with "Not now" is KEPT
- * for that account — it is the only key to that guest's chips, it is never
- * offered to anyone else (guestCarryOver), and that account's own Sign Out
- * forgets it. Returns true when the token was forgotten.
+ * user id).
+ *
+ * 2026-11-26 (ON-12, contract online C12; owner: "keep the key until
+ * explicitly declined") — a Sign Out NEVER forgets the set-aside guest token
+ * any more: it is the only key to that guest's chips, and it used to be thrown
+ * away at the sign-out of whoever happened to sign in first on the device
+ * (often not the guest). Now only the confirmed "Yes, leave it behind" (or a
+ * definitive server answer) forgets it; the offer shows WHOSE guest progress
+ * it is and "This is not mine" stops it being offered to that account. A token
+ * bound to an account ("Not now") stays bound to it. Always returns false
+ * (nothing forgotten); kept so tearDownSession's call site stays as it is.
  */
 export function clearStashedGuestCredentialOnSignOut(userId) {
   const rec = readStashedGuestRecord();
   if (!rec) return false; // nothing set aside (an unreadable entry is dropped by the read)
   const id = userId === null || userId === undefined ? '' : String(userId).trim();
-  if (rec.deferredBy && rec.deferredBy !== id) {
-    try { console.warn('[guest-carry] sign-out kept a guest key bound to another account on this device'); } catch { /* ignore */ }
-    return false;
+  try {
+    console.warn(rec.deferredBy && rec.deferredBy !== id
+      ? '[guest-carry] sign-out kept a guest key bound to another account on this device'
+      : '[guest-carry] sign-out kept the guest key on this device (forgotten only when declined)');
+  } catch { /* ignore */ }
+  return false;
+}
+
+// ON-12 (2026-11-26) — "This is not mine": the accounts on this device that
+// said the set-aside guest progress is not theirs, as `{ userId, tokenTail }`
+// (local user id + the last characters of that guest token; never the token).
+// That account is not asked again about THAT guest token; nothing is bound or
+// forgotten. Device-wide (localStorage), at most 20 entries.
+const GUEST_NOT_MINE_KEY = 'poker_guest_not_mine';
+const GUEST_NOT_MINE_MAX = 20;
+
+/** The short tail of a guest token that identifies it in the "not mine" list. */
+export function guestTokenTail(token) {
+  return typeof token === 'string' && token.length >= 16 ? token.slice(-16) : '';
+}
+
+function readGuestNotMine() {
+  const win = typeof window !== 'undefined' ? window : null;
+  if (!win) return [];
+  try {
+    const parsed = JSON.parse(safeGet(win.localStorage, GUEST_NOT_MINE_KEY) || '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((e) => e && typeof e.userId === 'string' && typeof e.tokenTail === 'string')
+      : [];
+  } catch {
+    return [];
   }
-  clearStashedGuestCredential();
-  return true;
+}
+
+/** True when account `userId` said the guest progress of `token` is not his. */
+export function isGuestNotMineFor(userId, token) {
+  const id = userId === null || userId === undefined ? '' : String(userId).trim();
+  const tail = guestTokenTail(token);
+  if (!id || !tail) return false;
+  return readGuestNotMine().some((e) => e.userId === id && e.tokenTail === tail);
+}
+
+/** Record "This is not mine" for account `userId` and guest `token`. True when stored. */
+export function recordGuestNotMine(userId, token) {
+  const win = typeof window !== 'undefined' ? window : null;
+  const id = userId === null || userId === undefined ? '' : String(userId).trim();
+  const tail = guestTokenTail(token);
+  if (!win || !id || !tail) return false;
+  const list = readGuestNotMine().filter((e) => !(e.userId === id && e.tokenTail === tail));
+  list.push({ userId: id, tokenTail: tail });
+  return safeSet(win.localStorage, GUEST_NOT_MINE_KEY, JSON.stringify(list.slice(-GUEST_NOT_MINE_MAX)));
 }
 
 /**

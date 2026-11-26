@@ -275,12 +275,12 @@ function tearDownSession(set, get, skipRedirect, census = null) {
   //    carry-over (one tap, server-verified, once).
   //  - the player's own Sign Out of an ACCOUNT (OIDC, ticket, or a pre-OIDC
   //    phone/password account's legacy token — same token shape as a guest's,
-  //    told apart by its non-GuestNNNN username claim): forget a set-aside
-  //    guest token that is unbound or bound to THIS account, so the next
-  //    person to sign in on this device is never offered it. A token bound to
-  //    ANOTHER account (that account's "Not now") is kept for it (T7 / U6:
-  //    tokenStorage.clearStashedGuestCredentialOnSignOut) — it is never
-  //    offered to anyone else, and only that account's own Sign Out forgets it.
+  //    told apart by its non-GuestNNNN username claim): 2026-11-26 (ON-12,
+  //    owner: "keep the key until explicitly declined") the set-aside guest
+  //    token is KEPT (tokenStorage.clearStashedGuestCredentialOnSignOut now
+  //    only logs): the next person is shown WHOSE guest progress it is and
+  //    can say "This is not mine"; a token bound to an account ("Not now")
+  //    stays bound to it. Only "Yes, leave it behind" forgets it.
   //  - a SILENT teardown (skipRedirect: session expired, peer-tab sign-out)
   //    keeps it: the player may have put the offer off with "Not now", which
   //    promises it comes back on the next sign-in (2026-10-09 review fix) —
