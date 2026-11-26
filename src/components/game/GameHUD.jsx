@@ -4778,6 +4778,7 @@ export default function GameHUD() {
                 <AppSeatAvatar
                   name={safeName(myPlayer.playerName || playerName, '')}
                   photo={myPlayer.avatar?.photo || null}
+                  avatarRef={myPlayer.avatarRef || null}
                   className="hud-np-avatar app-hero__av"
                 />
               </div>

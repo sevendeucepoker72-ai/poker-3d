@@ -68,6 +68,7 @@ import { useTournamentRegistrationStore } from '../../store/tournamentRegistrati
 // tournament-seat store field `bannerBottom`; TournamentSeatNotice.jsx).
 import { useTournamentSeatStore } from '../../store/tournamentSeatStore';
 import { PlayerAvatar } from '../../hooks/useAvatar';
+import { ownMasterAvatarRef } from '../../utils/avatarService';
 import { profileTargetOf, profileTargetFromParam } from '../../utils/profileTarget';
 // R3 (contract I1) — which seated table a friend can be invited to; refusals in words.
 import { inviteTableIdOf, isSeatedAt, inviteErrorText, INVITE_KIND_HINT } from '../../utils/tableInvite';
@@ -505,6 +506,9 @@ function InlineLeaderboard({ onOpenProfile }) {
       // R2 — the row's opaque public id (or his own row): opens that profile exactly.
       target: profileTargetOf(e, name),
       badges: e.badges,
+      // 2026-11-26 (PIC-4) — the row account's master user id when the game
+      // server sends one (absent on an older server = initials, no lookup).
+      avatarRef: typeof e.avatarRef === 'string' ? e.avatarRef : null,
     };
   });
 
@@ -526,7 +530,7 @@ function InlineLeaderboard({ onOpenProfile }) {
             onClick={canOpen ? () => onOpenProfile(entry.target) : undefined}
           >
             <span className="inline-lb-rank">{getRankIcon(entry.rank)}</span>
-            <PlayerAvatar playerId={entry.name} name={entry.name} size={24} style={{ flexShrink: 0 }} />
+            <PlayerAvatar avatarRef={entry.avatarRef} name={entry.name} size={24} style={{ flexShrink: 0 }} />
             <span className="inline-lb-name">{entry.name}{entry.isYou ? ' (you)' : ''}<BadgeIcons badges={entry.badges} /></span>
             <span className="inline-lb-chips">{entry.chips.toLocaleString()}</span>
           </div>
@@ -1373,6 +1377,9 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
   // account on this device — SpinWheel writes the same key), 6s after the
   // lobby shows and never on top of the daily rewards.
   const playerUserId = useGameStore((s) => s.userId);
+  // 2026-11-26 (PIC-4) — his own avatar is looked up by HIS master user id
+  // (this tab's own sign-in), never by the typed / shown name.
+  const ownAvatarRef = useMemo(() => (isLoggedIn && playerUserId != null ? ownMasterAvatarRef() : null), [isLoggedIn, playerUserId]);
   const progressHydrated = progress?.hydrated === true;
   const spinUsedToday = progress?.dailySpinClaimed === true; // C5 (the server's Denver day)
   useEffect(() => {
@@ -1983,7 +1990,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
         <div className="lobby-profile-banner" style={profileBannerStyle(progress)} />
         <div className="lobby-profile-card lobby-profile-card--with-banner">
           <div className="lobby-profile-avatar lobby-profile-avatar--overlap" style={{ background: 'transparent', overflow: 'hidden' }}>
-            <PlayerAvatar playerId={nameInput || playerName} name={nameInput || playerName} size={72} style={{ border: '3px solid #16162e' }} />
+            <PlayerAvatar avatarRef={ownAvatarRef} name={nameInput || playerName} size={72} style={{ border: '3px solid #16162e' }} />
           </div>
           <div className="lobby-profile-details">
             <div className="lobby-profile-name">

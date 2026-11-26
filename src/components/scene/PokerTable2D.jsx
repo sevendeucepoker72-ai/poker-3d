@@ -487,6 +487,10 @@ const SeatPod = memo(function SeatPod({
   // Use avatar seatColor > skinTone > name-hash color
   const avatarColor = serverSeat?.avatar?.seatColor || serverSeat?.avatar?.skinTone || getAvatarColor(name || '?');
   const avatarPhoto = serverSeat?.avatar?.photo || null;
+  // 2026-11-26 (PIC-4) — the seat account's master user id from the game
+  // server (`avatarRef`, null for AI / empty / guest seats; absent on an older
+  // server). The avatar is looked up by it, never by the name.
+  const seatAvatarRef = serverSeat?.avatarRef || null;
 
   const showdown = phase === 'Showdown' || phase === 'HandComplete';
   // Only consider handResult valid during Showdown/HandComplete. If the server
@@ -677,6 +681,7 @@ const SeatPod = memo(function SeatPod({
           <AppSeatAvatar
             name={name}
             photo={avatarPhoto}
+            avatarRef={seatAvatarRef}
             letter={!isMyPlayer}
             className={`seat-pod__avatar${isWinner ? ' seat-pod__avatar--win' : ''}${isFolded ? ' seat-pod__avatar--fold' : ''}`}
             style={avatarPhoto ? { background: avatarColor } : undefined}
@@ -688,7 +693,7 @@ const SeatPod = memo(function SeatPod({
         >
           {avatarPhoto
             ? <img src={avatarPhoto} alt={name} className="seat-pod__avatar-photo" />
-            : <PlayerAvatar playerId={name} name={name} size={42} style={{ border: '2px solid rgba(255,255,255,0.15)' }} />
+            : <PlayerAvatar avatarRef={seatAvatarRef} name={name} size={42} style={{ border: '2px solid rgba(255,255,255,0.15)' }} />
           }
         </div>
         )}

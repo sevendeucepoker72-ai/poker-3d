@@ -1,66 +1,56 @@
 /**
- * Avatar Service — fetches the player's unified avatar display info
- * from the master API and caches it in memory + sessionStorage.
+ * Avatar Service — fetches a player's unified avatar display info from the
+ * master API and caches it in memory + sessionStorage.
  *
  * 2026-05-29 audit P1-4 fix: switched from /users/:id/profile (auth-
  * gated; returns only avatarUrl for upload-type avatars) to
  * /avatars/display/:userId (public; returns the full unified shape
- * including emoji presets, frame id, etc.). Pre-fix, ~all players in
- * the 3D nameplate showed initials because everyone defaults to a
- * chip-* preset which the old endpoint discarded.
+ * including emoji presets, frame id, etc.).
  *
- * Cache shape now: { type, url, emoji, presetId, frameId, fetchedAt }
- * Consumers (useAvatar hook + PlayerAvatar component) render emoji
- * spans when no url, falling through to initials only when neither
- * is set.
+ * 2026-11-26 (players / profiles build, PIC-4; contracts avatars C1 / C8):
+ *  - The ONLY lookup key is a MASTER user id (uuid): a seat's `avatarRef`, a
+ *    leaderboard row's `avatarRef`, or this tab's own master id
+ *    (`ownMasterAvatarRef`). A name, a local integer id or anything else that
+ *    is not a uuid gets NO request (it used to look up by display name, which
+ *    showed another account's emoji when a name matched its login).
+ *  - The request carries NO Authorization header: /avatars/display is public,
+ *    and the header made every lookup a CORS preflight (~1,000 OPTIONS a day).
+ *  - The cache key stays `poker-avatar-cache-v2` (a canonical-features lock);
+ *    on load every entry not keyed by a uuid (the old name-keyed ones) is
+ *    dropped. Entries live 1 hour, so a newly approved photo shows within the hour.
+ *
+ * Cache shape: { type, url (absolute), emoji, presetId, frameId, showAs, initials, fetchedAt }
+ * Consumers (hooks/useAvatar.jsx PlayerAvatar, scene/AppSeatAvatar) draw
+ * `avatarShowAs(info)`: the photo, a picked (non-chip) emoji, else initials.
  *
  * Usage:
  *   import { getAvatarInfo, preloadAvatar } from '../utils/avatarService';
- *   const info = getAvatarInfo(playerId); // { type, url, emoji, ... } | null
+ *   const info = getAvatarInfo(masterUserId); // { type, url, emoji, ... } | null
  */
 
-import { getHttpBearer } from '../services/tokenStorage';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { API_BASE as MASTER_API } from '../config';
+import { getHttpBearer, oidcSubject } from '../services/tokenStorage';
+import { getTabSession } from '../services/tabSession';
+import {
+  avatarLookupKey, avatarInfoFromDisplay, emptyAvatarInfo, prunedAvatarCache,
+} from './avatarDisplay';
 
-const CACHE_KEY = 'poker-avatar-cache-v2';  // bumped because shape changed
-const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+const CACHE_KEY = 'poker-avatar-cache-v2';  // canonical-features lock — keep the name
+const CACHE_TTL = 60 * 60 * 1000; // 1 hour (was 24 h): an approved photo shows within the hour
 // Avatar fetches are best-effort and should never hang the lobby / UI on
 // a stalled mobile network. 8s is tighter than the notification budget
 // because nothing visible is blocked on these — we just fall back to
 // initials avatars when the fetch times out.
 const AVATAR_FETCH_TIMEOUT_MS = 8000;
 
-/**
- * Build request headers with an optional Bearer token pulled from
- * tokenStorage. The master API gates `/users/*` reads behind auth, so
- * anonymous fetches will 401 and leave avatars blank. We fetch the token
- * per-call (not once at module load) so the freshest value is used — the
- * OIDC login flow can write it mid-session.
- */
-function authHeaders(extra = {}) {
-  const headers = { ...extra };
-  const token = getHttpBearer();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
-}
-
-// In-memory cache: playerId -> { type, url, emoji, presetId, frameId, fetchedAt }
+// In-memory cache: master user id -> { type, url, emoji, presetId, frameId, showAs, initials, fetchedAt }
 let memCache = {};
 
-// Load from sessionStorage on init
+// Load from sessionStorage on init: only uuid-keyed, unexpired entries.
 try {
   const stored = sessionStorage.getItem(CACHE_KEY);
-  if (stored) {
-    const parsed = JSON.parse(stored);
-    // Prune expired entries
-    const now = Date.now();
-    for (const [id, entry] of Object.entries(parsed)) {
-      if (now - entry.fetchedAt < CACHE_TTL) {
-        memCache[id] = entry;
-      }
-    }
-  }
+  if (stored) memCache = prunedAvatarCache(JSON.parse(stored), Date.now(), CACHE_TTL);
 } catch { /* ignore */ }
 
 function saveToStorage() {
@@ -73,18 +63,14 @@ function saveToStorage() {
 const pending = new Map();
 
 /**
- * Get cached avatar info for a player. Returns null if not cached.
- * Call preloadAvatar() to fetch it.
- *
- * Shape: { type: 'upload'|'preset'|'initials'|null,
- *          url: string|null,    // absolute URL when type='upload'
- *          emoji: string|null,  // when type='preset'
- *          presetId: string|null,
- *          frameId: string|null }
+ * Get cached avatar info for a player (by master user id). Returns null if
+ * not cached or if `avatarRef` is not a master uuid. Call preloadAvatar()
+ * to fetch it.
  */
-export function getAvatarInfo(playerId) {
-  if (!playerId) return null;
-  const entry = memCache[playerId];
+export function getAvatarInfo(avatarRef) {
+  const key = avatarLookupKey(avatarRef);
+  if (!key) return null;
+  const entry = memCache[key];
   if (entry && Date.now() - entry.fetchedAt < CACHE_TTL) {
     return entry;
   }
@@ -92,73 +78,66 @@ export function getAvatarInfo(playerId) {
 }
 
 /**
- * Backward-compat alias used by some older call sites. Returns only the
- * URL (or '' when the player has no upload, including users with preset
- * emojis — consumers should migrate to getAvatarInfo to see emoji too).
+ * Backward-compat alias. Returns only the URL (null when the player has no
+ * approved upload).
  */
-export function getAvatarUrl(playerId) {
-  const info = getAvatarInfo(playerId);
+export function getAvatarUrl(avatarRef) {
+  const info = getAvatarInfo(avatarRef);
   return info ? (info.url || null) : null;
 }
 
 /**
- * Fetch + cache the unified avatar display info for a player.
- * Returns the same shape as getAvatarInfo (or null on error).
+ * Fetch + cache the unified avatar display info for a player (master user
+ * id). Returns the same shape as getAvatarInfo (or null on error / when
+ * `avatarRef` is not a uuid — no request is made then).
  */
-export async function preloadAvatar(playerId) {
-  if (!playerId) return null;
+export async function preloadAvatar(avatarRef) {
+  const key = avatarLookupKey(avatarRef);
+  if (!key) return null;
 
-  const cached = getAvatarInfo(playerId);
+  const cached = getAvatarInfo(key);
   if (cached) return cached;
 
-  if (pending.has(playerId)) return pending.get(playerId);
+  if (pending.has(key)) return pending.get(key);
 
   const promise = (async () => {
     try {
-      // /avatars/display/:userId is unauth and returns the unified
-      // shape (type + url|emoji|presetId|frameId). Auth header attached
-      // when available so we get fresh data on profile edits, but the
-      // call works for anonymous viewers (kiosk-mode .online users).
-      const res = await fetchWithTimeout(`${MASTER_API}/avatars/display/${playerId}`, {
-        headers: authHeaders(),
+      // Public route, plain GET with no Authorization header (a CORS simple
+      // request: no preflight).
+      const res = await fetchWithTimeout(`${MASTER_API}/avatars/display/${encodeURIComponent(key)}`, {
+        method: 'GET',
+        credentials: 'omit',
       }, AVATAR_FETCH_TIMEOUT_MS);
       if (!res.ok) {
-        // Cache a brief negative so we don't hammer the API on 404s.
-        const empty = { type: null, url: null, emoji: null, presetId: null, frameId: null, fetchedAt: Date.now() };
-        memCache[playerId] = empty;
+        // Cache a brief negative so we don't hammer the API.
+        const empty = emptyAvatarInfo();
+        memCache[key] = empty;
         saveToStorage();
         return empty;
       }
       const data = await res.json();
-      const a = data?.avatar || data?.data?.avatar || {};
-      const info = {
-        type: a.type || null,
-        url: a.url ? (a.url.startsWith('http') ? a.url : `${MASTER_API}${a.url}`) : null,
-        emoji: a.emoji || null,
-        presetId: a.presetId || null,
-        frameId: a.frameId || null,
-        fetchedAt: Date.now(),
-      };
-      memCache[playerId] = info;
+      const info = avatarInfoFromDisplay(data, MASTER_API);
+      memCache[key] = info;
       saveToStorage();
       return info;
     } catch {
       return null;
     } finally {
-      pending.delete(playerId);
+      pending.delete(key);
     }
   })();
 
-  pending.set(playerId, promise);
+  pending.set(key, promise);
   return promise;
 }
 
 /**
- * Preload avatars for multiple players at once.
+ * Preload avatars for multiple players at once (master user ids; anything
+ * else is skipped).
  */
-export function preloadAvatars(playerIds) {
-  for (const id of playerIds) {
-    if (id && !getAvatarInfo(id)) {
+export function preloadAvatars(avatarRefs) {
+  for (const id of avatarRefs || []) {
+    if (avatarLookupKey(id) && !getAvatarInfo(id)) {
       preloadAvatar(id);
     }
   }
@@ -168,7 +147,33 @@ export function preloadAvatars(playerIds) {
  * React hook-friendly: get avatar info with auto-fetch.
  * Returns the cached info object (or null when uncached).
  */
-export function useAvatar(playerId) {
+export function useAvatar(avatarRef) {
   // Simple sync getter — for React, use the hook in hooks/useAvatar.jsx.
-  return getAvatarInfo(playerId);
+  return getAvatarInfo(avatarRef);
+}
+
+/** Drop one player's cached avatar (his own after an approved upload). */
+export function forgetAvatar(avatarRef) {
+  const key = avatarLookupKey(avatarRef);
+  if (!key || !memCache[key]) return;
+  delete memCache[key];
+  saveToStorage();
+}
+
+/**
+ * THIS tab's own master user id, for his own avatar (lobby profile tab): a
+ * "Play Online" ticket tab's master id, else the subject of this tab's own
+ * OIDC bearer (getHttpBearer: a ticket tab only ever returns its OWN
+ * account's token). Null when neither is provable — then no lookup.
+ */
+export function ownMasterAvatarRef() {
+  try {
+    const fromTab = avatarLookupKey(getTabSession()?.masterUserId || null);
+    if (fromTab) return fromTab;
+  } catch { /* fall through */ }
+  try {
+    return avatarLookupKey(oidcSubject(getHttpBearer()));
+  } catch {
+    return null;
+  }
 }

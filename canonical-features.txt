@@ -1663,3 +1663,9 @@ Still loading the results
 tl-finish-row--dq
 tb-finished-at
 data-autofocus
+# Players / profiles build 2026-11-26, PIC-3 + PIC-4: avatars are looked up only by the master id the
+# game server sends per seat / leaderboard row (avatarRef) or his own id, never by a name, with no auth
+# header; never-picked avatars show blue/gold initials; Upload Photo sends getHttpBearer() and the image only.
+avatarRef
+player-avatar-initials
+Your sign-in has expired. Sign out and back in, then try again.

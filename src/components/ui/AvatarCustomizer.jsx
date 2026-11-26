@@ -8,7 +8,11 @@ import {
   EYE_COLORS, TOP_STYLES, TOP_COLORS, BOTTOM_STYLES,
   BOTTOM_COLORS, ACCESSORIES, FACE_SLIDERS,
 } from '../../utils/avatarConfig';
-import { getAuthToken, getHttpBearer, isTicketTabSession } from '../../services/tokenStorage';
+import { getHttpBearer, isTicketTabSession } from '../../services/tokenStorage';
+import {
+  PHOTO_TEXT, PHOTO_ACCEPT, photoFileProblem, squareCrop, encodeUnderTarget, uploadBody, uploadResultText,
+} from '../../utils/avatarUpload';
+import { forgetAvatar, ownMasterAvatarRef } from '../../utils/avatarService';
 // 2026-10-10 (round 3) — "Customize Avatar" from a LIVE tournament seat keeps
 // the seat in play, absent: the customizer offers Return to tournament (the
 // lobby banner's P-c path), never an empty table screen.
@@ -47,87 +51,89 @@ export default function AvatarCustomizer() {
   const [photoMessage, setPhotoMessage] = useState('');
   const [pendingPreview, setPendingPreview] = useState(null);
 
-  /* Upgrade #1: photo upload — center-crop & resize to 80×80 JPEG, then submit
-     to the MODERATED master-API pipeline (POST /avatars/upload → mime/magic-byte
-     check → Cloud Vision SafeSearch → admin approval queue). Fail-closed: not
-     shown table-wide until approved. */
+  /* Upgrade #1: photo upload — center-crop to a square (at most 512 px) JPEG of
+     at most 400 KB, then submit to the MODERATED master-API pipeline (POST
+     /avatars/upload → mime/magic-byte check → Cloud Vision SafeSearch → admin
+     approval queue). Fail-closed: not shown table-wide until approved.
+     2026-11-26 (PIC-3, DEC-7 a) — the bearer is getHttpBearer() in EVERY tab
+     (the raw stored access token is opaque for "Play Online" sessions → 401)
+     and the body carries NO user id (the local game-server id named another
+     account → 403): the API takes the identity from the token. Errors are
+     said here, in blue (utils/avatarUpload.js), never in an alert(). */
   const fileInputRef = useRef(null);
+  const showPhotoError = (text) => {
+    setPhotoStatus('error');
+    setPhotoMessage(text);
+    setPendingPreview(null);
+  };
   const submitPhotoForModeration = async (dataUrl) => {
     const userId = useGameStore.getState().userId;
-    if (!userId) { setPhotoStatus('error'); setPhotoMessage('Sign in to upload a photo.'); return; }
+    if (!userId) { showPhotoError(PHOTO_TEXT.notSignedIn); return; }
     // 2026-10-10 (F5) — a "Play Online" ticket tab sends only a token of its
     // OWN account (getHttpBearer's ticket-tab rule), never another account's
     // sign-in stored on this browser; without one the upload is not sent.
-    // Every other tab: unchanged.
     const ticketTab = isTicketTabSession();
-    const token = ticketTab ? getHttpBearer() : getAuthToken();
+    const token = getHttpBearer();
     if (!token) {
-      setPhotoStatus('error');
-      setPhotoMessage(ticketTab
-        ? 'To upload a photo, sign in with your American Pub Poker account on this device.'
-        : 'Sign in to upload a photo.');
+      showPhotoError(ticketTab ? PHOTO_TEXT.ticketTabNoToken : PHOTO_TEXT.notSignedIn);
       return;
     }
     setPhotoStatus('uploading');
-    setPhotoMessage('Uploading…');
+    setPhotoMessage(PHOTO_TEXT.uploading);
     try {
       const res = await fetchWithTimeout(`${MASTER_API}/avatars/upload`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ userId, imageData: dataUrl }),
+        body: JSON.stringify(uploadBody(dataUrl)),
       }, 15000);
       const body = await res.json().catch(() => null);
-      if (res.ok && body?.success) {
+      const result = uploadResultText(res.status, body);
+      if (result.ok) {
         setPhotoStatus('pending');
-        setPhotoMessage('Photo submitted — pending review. It appears at the table once an admin approves it.');
+        setPhotoMessage(result.text);
+        // an approved photo is drawn from the API: forget his cached avatar
+        if (result.status === 'approved') forgetAvatar(ownMasterAvatarRef());
       } else {
-        setPhotoStatus('error');
-        setPhotoMessage(body?.message || 'Upload failed. Please try again.');
-        setPendingPreview(null);
+        showPhotoError(result.text);
       }
     } catch {
-      setPhotoStatus('error');
-      setPhotoMessage('Upload failed (network). Please try again.');
-      setPendingPreview(null);
+      showPhotoError(PHOTO_TEXT.network);
     }
   };
   const handlePhotoUpload = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    // 2026-07-06 audit P3 — validate BEFORE processing. The image is center-
-    // cropped to an 80×80 JPEG data URL and submitted to the moderated pipeline;
-    // guard type + size here so a huge file can't freeze the main thread on
-    // decode and a renamed non-image can't reach the upload path. The server
-    // remains the moderation authority (mime/magic-byte + Cloud Vision).
-    const MAX_BYTES = 8 * 1024 * 1024; // 8 MB — plenty for a source photo
-    if (!/^image\/(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.type || '')) {
-      // eslint-disable-next-line no-alert
-      alert('Please choose an image file (PNG, JPG, WEBP, GIF).');
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      // eslint-disable-next-line no-alert
-      alert('That image is too large (max 8 MB). Pick a smaller photo.');
+    // 2026-07-06 audit P3 — validate BEFORE processing: guard type + size here
+    // so a huge file can't freeze the main thread on decode and a renamed
+    // non-image can't reach the upload path. The server remains the
+    // moderation authority (mime/magic-byte + Cloud Vision).
+    const problem = photoFileProblem(file);
+    if (problem) {
+      showPhotoError(problem);
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
     const reader = new FileReader();
+    reader.onerror = () => showPhotoError(PHOTO_TEXT.unreadable);
     reader.onload = (ev) => {
       const img = new Image();
+      img.onerror = () => showPhotoError(PHOTO_TEXT.unreadable);
       img.onload = () => {
-        const SIZE = 80;
-        const canvas = document.createElement('canvas');
-        canvas.width = SIZE; canvas.height = SIZE;
-        const ctx = canvas.getContext('2d');
-        const minDim = Math.min(img.width, img.height);
-        const sx = (img.width - minDim) / 2;
-        const sy = (img.height - minDim) / 2;
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, SIZE, SIZE);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
-        // Local preview only — NOT written to the socket-emitted avatar.
-        setPendingPreview(dataUrl);
-        submitPhotoForModeration(dataUrl);
+        try {
+          const crop = squareCrop(img.width, img.height);
+          if (!crop.side) { showPhotoError(PHOTO_TEXT.unreadable); return; }
+          const canvas = document.createElement('canvas');
+          canvas.width = crop.out; canvas.height = crop.out;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, crop.sx, crop.sy, crop.side, crop.side, 0, 0, crop.out, crop.out);
+          const { dataUrl } = encodeUnderTarget((q) => canvas.toDataURL('image/jpeg', q));
+          if (!dataUrl || !dataUrl.startsWith('data:image/')) { showPhotoError(PHOTO_TEXT.unreadable); return; }
+          // Local preview only — NOT written to the socket-emitted avatar.
+          setPendingPreview(dataUrl);
+          submitPhotoForModeration(dataUrl);
+        } catch {
+          showPhotoError(PHOTO_TEXT.unreadable);
+        }
       };
       img.src = ev.target.result;
     };
@@ -207,7 +213,7 @@ export default function AvatarCustomizer() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={PHOTO_ACCEPT}
               style={{ display: 'none' }}
               onChange={handlePhotoUpload}
             />

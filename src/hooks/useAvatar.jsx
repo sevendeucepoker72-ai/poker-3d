@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { getAvatarInfo, preloadAvatar } from '../utils/avatarService';
-import { safeName, nameInitial } from '../utils/tablePayload';
-import { noRedHue } from '../utils/noRedHue';
+import { safeName } from '../utils/tablePayload';
+import {
+  avatarLookupKey, avatarShowAs, initialsOf, INITIALS_FG, INITIALS_GRADIENT, DEFAULT_CHIP_EMOJIS,
+} from '../utils/avatarDisplay';
 
 /**
  * React hook that returns the unified avatar info for a player.
@@ -11,81 +13,75 @@ import { noRedHue } from '../utils/noRedHue';
  * the full { type, url, emoji, presetId, frameId } shape so callers
  * can render emoji presets too, not just uploaded photos. Backward-
  * compat: `url` is still exposed as a top-level field.
+ *
+ * 2026-11-26 (PIC-4, contract avatars C8): `avatarRef` is the player's MASTER
+ * user id (a seat's / leaderboard row's `avatarRef`, or his own id). Anything
+ * that is not a uuid — a name, a local id, null — is never looked up: info
+ * stays null and the caller draws initials. `showAs` is the one rule
+ * (utils/avatarDisplay.avatarShowAs).
  */
-export function useAvatar(playerId) {
-  const [info, setInfo] = useState(() => getAvatarInfo(playerId));
-  const [loading, setLoading] = useState(!info && !!playerId);
+export function useAvatar(avatarRef) {
+  const key = avatarLookupKey(avatarRef);
+  // The answer of the lookup this hook started, for the key it was asked for.
+  const [fetched, setFetched] = useState(null); // { key, info } | null
 
   useEffect(() => {
-    if (!playerId) { setInfo(null); setLoading(false); return; }
-
-    const cached = getAvatarInfo(playerId);
-    if (cached) {
-      setInfo(cached);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    preloadAvatar(playerId).then(result => {
-      setInfo(result || null);
-      setLoading(false);
+    if (!key || getAvatarInfo(key)) return undefined;
+    let live = true;
+    preloadAvatar(key).then((result) => {
+      if (live) setFetched({ key, info: result || null });
     });
-  }, [playerId]);
+    return () => { live = false; };
+  }, [key]);
 
-  return { info, url: info?.url || null, emoji: info?.emoji || null, loading };
+  const answered = !!fetched && fetched.key === key;
+  const shownInfo = key ? (getAvatarInfo(key) || (answered ? fetched.info : null)) : null;
+  const showAs = avatarShowAs(shownInfo);
+  // the auto-assigned chip presets are never a picked avatar (extra guard, contract 1.2)
+  const emoji = showAs === 'emoji' && !DEFAULT_CHIP_EMOJIS.includes(shownInfo.emoji) ? shownInfo.emoji : null;
+  return {
+    info: shownInfo,
+    showAs: showAs === 'emoji' && !emoji ? 'initials' : showAs,
+    url: showAs === 'photo' ? shownInfo.url : null,
+    emoji,
+    loading: !!key && !shownInfo && !answered,
+  };
 }
 
 /**
  * Avatar component — renders, in order of preference:
- *   1. Uploaded photo (img) when info.type='upload'
- *   2. Preset emoji span when info.type='preset' (incl. chip-* defaults)
- *   3. Initials + deterministic color when neither is present
+ *   1. Uploaded (approved) photo (img) when showAs is 'photo'
+ *   2. A PICKED preset emoji when showAs is 'emoji' (the auto-assigned chip-*
+ *      presets are not a picked avatar: they show as initials, DEC-5)
+ *   3. Initials in blue + gold (DEC-5; was a per-name hue)
  *
- * 2026-05-29 audit P1-4: previously only path #1 + #3 existed, so users
- * with the default chip-red preset (i.e. most users) rendered initials.
- * Now the chip emojis show in 3D nameplates too, matching player-web
- * and admin kiosk behavior.
+ * `avatarRef` = the player's master user id (null / absent -> initials, no
+ * lookup). `name` = the name shown next to it (the initials come from it).
  */
-export function PlayerAvatar({ playerId, name: rawName, size = 40, style = {} }) {
-  const { url, emoji } = useAvatar(playerId);
+export function PlayerAvatar({ avatarRef = null, name: rawName, size = 40, style = {} }) {
+  const { url, emoji } = useAvatar(avatarRef);
+  const [brokenUrl, setBrokenUrl] = useState(null);
   // R1 (AUTH-6) — a non-string name used to throw here (`(name||'?')[0]` of a
   // number / object) for every viewer of the seat.
   const name = safeName(rawName, '');
-  const initial = nameInitial(name);
+  const initials = initialsOf(name);
 
-  // Generate consistent color from name
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = ((hash << 5) - hash) + name.charCodeAt(i);
-    hash |= 0;
-  }
-  // R3 (APPUI-P3-7) — no red: neither end of the hue → hue + 40 gradient may
-  // land on red / rose (such a hash moves to the blue side of the wheel).
-  const hue = noRedHue(Math.abs(hash) % 360, 40);
-  const bg = `hsl(${hue}, 55%, 45%)`;
-
-  if (url) {
+  if (url && brokenUrl !== url) {
     return (
       <img
+        key={url}
         src={url}
         alt={name}
         style={{
           width: size, height: size, borderRadius: '50%',
           objectFit: 'cover', ...style,
         }}
-        onError={(e) => { e.target.style.display = 'none'; }}
+        onError={() => setBrokenUrl(url)}
       />
     );
   }
 
-  // 2026-05-29 RE-REVERT — chip-* default emojis are NOT "an avatar"
-  // in ops mental model; they're auto-assigned placeholders. Render
-  // emoji ONLY when the user picked a non-chip preset (e.g. top hat).
-  // Chip emojis (and any user who never picked) fall through to
-  // initials. Matches player-web + admin kiosk behavior.
-  const defaultChips = ['🔴','🔵','🟢','⚫','⚪','🟡','🟠','🟣'];
-  if (emoji && !defaultChips.includes(emoji)) {
+  if (emoji) {
     return (
       <div style={{
         width: size, height: size, borderRadius: '50%',
@@ -101,14 +97,18 @@ export function PlayerAvatar({ playerId, name: rawName, size = 40, style = {} })
   }
 
   return (
-    <div style={{
-      width: size, height: size, borderRadius: '50%',
-      background: `linear-gradient(135deg, ${bg}, hsl(${(hue + 40) % 360}, 55%, 35%))`,
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      color: '#fff', fontWeight: 700, fontSize: size * 0.45,
-      ...style,
-    }}>
-      {initial}
+    <div
+      className="player-avatar-initials"
+      aria-hidden="true"
+      style={{
+        width: size, height: size, borderRadius: '50%',
+        background: INITIALS_GRADIENT,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        color: INITIALS_FG, fontWeight: 700, fontSize: size * (initials.length > 1 ? 0.38 : 0.45),
+        ...style,
+      }}
+    >
+      {initials}
     </div>
   );
 }
