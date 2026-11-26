@@ -1675,3 +1675,6 @@ inline-friend-requests
 friend-requests-badge
 friendRequestsPending
 Wants to be your friend
+# ON-9 (2026-11-26): .online renames mirror the phone-like / reserved refusals, stop waiting after 10 s and
+# say the server's refusal (code / retryAfterSec when sent) - choose-a-name screen and profile rename.
+A name cannot look like a phone number. Use fewer than 7 digits.

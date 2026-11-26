@@ -168,6 +168,7 @@ class ErrorBoundary extends Component {
 }
 import { useProgressStore, dailyLoginClaimable } from './store/progressStore';
 import { noteFriendRequestCountFrame, noteFriendsListForBadge } from './store/friendRequestStore';
+import { displayNameProblem, requestDisplayName } from './utils/displayNameRules';
 import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
@@ -364,34 +365,28 @@ function ChooseUsernameScreen() {
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = () => {
-    const trimmed = name.trim();
-    if (!trimmed || trimmed.length < 2) { setError('Name must be at least 2 characters'); return; }
-    if (trimmed.length > 20) { setError('Name must be 20 characters or less'); return; }
-    // Mirror the server-side whitelist (authManager.ts:DISPLAY_NAME_RE)
-    // so users get immediate feedback instead of a round-trip rejection.
-    // Server is still the real gate — never trust this check alone.
-    // 2026-05-13 — narrowed to ASCII-only to match the server-side
-    // tightening (display names must be plain English).
-    if (!/^[A-Za-z0-9 _.'-]+$/.test(trimmed)) {
-      setError("Name can only contain English letters, numbers, spaces, and _ . - '");
-      return;
-    }
-    if (!/[A-Za-z0-9]/.test(trimmed)) {
-      setError('Name must contain at least one letter or number');
-      return;
-    }
+    if (loading) return;
+    // Mirror the server-side rule (authManager.setDisplayName + the C8.2
+    // phone-like / reserved refusals) so users get immediate feedback instead
+    // of a round-trip rejection. Server is still the real gate — never trust
+    // this check alone. 2026-11-26 (ON-9) — one shared rule
+    // (utils/displayNameRules.js), incl. "no phone-like names" (such a name
+    // was accepted and then shown to everyone else as "Player").
+    const problem = displayNameProblem(name);
+    if (problem) { setError(problem.text); return; }
     setLoading(true);
     setError('');
     const socket = getSocket();
     if (!socket) { setError('Not connected'); setLoading(false); return; }
-    socket.emit('setDisplayName', { name: name.trim() });
-    socket.once('setDisplayNameResult', (data) => {
+    // ON-9 — settles once: the answer, or after 10 s "The game server did not
+    // answer — try again." (the button used to spin forever).
+    requestDisplayName(socket, name, { fallback: 'Failed to set name' }).then((r) => {
       setLoading(false);
-      if (data.success) {
-        useGameStore.getState().setPlayerName(data.displayName);
+      if (r.success) {
+        useGameStore.getState().setPlayerName(r.displayName);
         useGameStore.getState().setScreen('lobby');
       } else {
-        setError(data.error || 'Failed to set name');
+        setError(r.text);
       }
     });
   };

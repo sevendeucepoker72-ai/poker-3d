@@ -8,6 +8,7 @@ import { ownHandResult } from '../../utils/handLog';
 import { useDetailedStats } from '../../hooks/useDetailedStats';
 import { isPublicId, profileRequestOf, profileAnswerMatches, profileLink, friendRequestOf } from '../../utils/profileTarget';
 import { noRedHue } from '../../utils/noRedHue';
+import { displayNameProblem, requestDisplayName } from '../../utils/displayNameRules';
 import './PlayerProfile.css';
 
 // 2026-10-11 (.online R2 — APPUI-14 / APPUI-49 / C9 / C10).
@@ -26,14 +27,14 @@ import './PlayerProfile.css';
 //   VPIP / PFR are the server's tracked stats (getDetailedStats), not this
 //   browser's count.
 
-// Mirror the server display-name whitelist (authManager.setDisplayName):
-// ASCII letters/digits/space/_.'- , at least one alphanumeric, length 2-20.
+// Mirror the server display-name rule (authManager.setDisplayName + the C8.2
+// refusals): ASCII letters/digits/space/_.'- , at least one alphanumeric,
+// length 2-20, fewer than 7 digits, never "Player". 2026-11-26 (ON-9) — the
+// shared rule in utils/displayNameRules.js (a phone-like name was accepted and
+// then shown to everyone else as "Player").
 function validateDisplayName(name) {
-  const n = (name || '').trim();
-  if (n.length < 2 || n.length > 20) return 'Name must be 2-20 characters.';
-  if (!/^[A-Za-z0-9 _.'-]+$/.test(n)) return 'Only letters, numbers, spaces and _ . \' - allowed.';
-  if (!/[A-Za-z0-9]/.test(n)) return 'Name needs at least one letter or number.';
-  return null;
+  const problem = displayNameProblem(name);
+  return problem ? problem.text : null;
 }
 
 // Generate a deterministic color from a name
@@ -178,6 +179,8 @@ export default function PlayerProfile({ target, socket, onClose, onViewReplay })
   }, [isOwnProfile, socket, myUserId, ownPublicId]);
 
   useEffect(() => () => { if (friendTimerRef.current) clearTimeout(friendTimerRef.current); }, []);
+  const mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
 
   // Add Friend — by the same exact id the profile was opened with.
   const friendReq = !isOwnProfile ? friendRequestOf({ publicId: otherProfile?.publicId || target?.publicId, userId: target?.userId }) : null;
@@ -200,21 +203,24 @@ export default function PlayerProfile({ target, socket, onClose, onViewReplay })
   };
 
   const handleSaveName = () => {
+    if (savingName) return;
     const err = validateDisplayName(nameInput);
     if (err) { setNameError(err); return; }
     if (!socket) { setNameError('Not connected.'); return; }
     setSavingName(true);
     setNameError('');
-    socket.emit('setDisplayName', { name: nameInput.trim() });
-    socket.once('setDisplayNameResult', (data) => {
+    // ON-9 — settles once: the server's answer (its sentence, or the one for
+    // its code; a rename limit says when he can try again), or after 10 s
+    // "The game server did not answer — try again." (Save used to spin forever).
+    requestDisplayName(socket, nameInput).then((r) => {
+      if (!mountedRef.current) return;
       setSavingName(false);
-      if (data?.success) {
-        const nm = data.displayName || nameInput.trim();
-        setLocalName(nm);
-        try { useGameStore.getState().setPlayerName(nm); } catch { /* ignore */ }
+      if (r.success) {
+        setLocalName(r.displayName);
+        try { useGameStore.getState().setPlayerName(r.displayName); } catch { /* ignore */ }
         setEditingName(false);
       } else {
-        setNameError(data?.error || 'Failed to update name.');
+        setNameError(r.text);
       }
     });
   };
