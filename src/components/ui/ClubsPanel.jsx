@@ -2087,8 +2087,12 @@ export default function ClubsPanel({ onClose, onJoinTable = null }) {
                   <span className="club-profile-label">Biggest Pot</span>
                   <span className="club-profile-value" style={{ color: '#f59e0b' }}>{memberProfile.biggestPot.toLocaleString()}</span>
                 </div>
-                <div className="club-profile-stat">
-                  <span className="club-profile-label">Win Rate</span>
+                {/* 2026-11-26 (ON-15) — the server's club `winRate` is
+                    chipsWon / (chipsWon + chipsLost) (clubManager.ts), a chip
+                    ratio, not hands won: labelled for what it is (field and
+                    formula unchanged). */}
+                <div className="club-profile-stat" title="Share of chips won vs lost in this club">
+                  <span className="club-profile-label">Chips Won %</span>
                   <span className="club-profile-value">{memberProfile.winRate}%</span>
                 </div>
               </div>

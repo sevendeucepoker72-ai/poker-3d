@@ -1687,3 +1687,5 @@ lobby-change-name-btn
 guest-carry-not-mine
 Guest progress from
 carry_over_closed
+# ON-15 (2026-11-26): the club member card labels the server's chip ratio "Chips Won %" (was "Win Rate").
+Chips Won %
