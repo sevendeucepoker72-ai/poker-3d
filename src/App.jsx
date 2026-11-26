@@ -167,6 +167,7 @@ class ErrorBoundary extends Component {
   }
 }
 import { useProgressStore, dailyLoginClaimable } from './store/progressStore';
+import { noteFriendRequestCountFrame, noteFriendsListForBadge } from './store/friendRequestStore';
 import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
@@ -1634,6 +1635,9 @@ function App() {
       });
     };
     socket.on('stakeRefunded', handleStakeRefunded);
+    // ON-4 — the "Manage Friends" badge count (registered below).
+    const handleFriendRequestsPending = (data) => { noteFriendRequestCountFrame(data); };
+    const handleFriendsListForBadge = (data) => { noteFriendsListForBadge(data); };
 
     // 2026-07-05 completeness fix — surface server events that were EMITTED but
     // had no client listener, so they fired into the void: tournament bounty,
@@ -1648,7 +1652,20 @@ function App() {
     });
     socket.on('friendRequestReceived', (data) => {
       useProgressStore.getState().addNotification({ type: 'friend', title: 'Friend Request', message: `${String(data?.from || 'Someone')} sent you a friend request.` });
+      // 2026-11-26 (ON-4) — the toast also refreshes the "Manage Friends"
+      // badge: the server's `pendingCount`, else (an older server) a fresh
+      // friends list, whose incoming requests are counted below.
+      if (!noteFriendRequestCountFrame({ pendingCount: data?.pendingCount })) {
+        try { if (socket.connected) socket.emit('getFriends'); } catch { /* best-effort */ }
+      }
     });
+    // 2026-11-26 (ON-4, contract online C4) — the number of friend requests
+    // waiting for him, sent by the game server after every sign-in, new
+    // request, accept and decline; and every friends list (the only source
+    // on an older server). Specific handler refs: the lobby and the friends
+    // panel register their own 'friendsList' listeners.
+    socket.on('friendRequestsPending', handleFriendRequestsPending);
+    socket.on('friendsList', handleFriendsListForBadge);
     socket.on('tableInvite', (data) => {
       // Carry the inviter's tableId so the toast can render an actionable "Join"
       // button (handled in AchievementPopup). Falls back to a plain toast when
@@ -2305,6 +2322,8 @@ function App() {
       socket.off('insuranceSettled');
       socket.off('bountyAwarded');
       socket.off('friendRequestReceived');
+      socket.off('friendRequestsPending', handleFriendRequestsPending);
+      socket.off('friendsList', handleFriendsListForBadge);
       socket.off('tableInvite');
       socket.off('tableBroken');
       socket.off('playerMoved');

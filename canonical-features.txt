@@ -1669,3 +1669,9 @@ data-autofocus
 avatarRef
 player-avatar-initials
 Your sign-in has expired. Sign out and back in, then try again.
+# ON-4 (2026-11-26): incoming .online friend requests show in the lobby ("Requests (N)", Accept / Decline)
+# and are counted on "Manage Friends" (server friendRequestsPending, else the friends list's pending_in rows).
+inline-friend-requests
+friend-requests-badge
+friendRequestsPending
+Wants to be your friend

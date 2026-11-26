@@ -69,6 +69,11 @@ import { useTournamentRegistrationStore } from '../../store/tournamentRegistrati
 import { useTournamentSeatStore } from '../../store/tournamentSeatStore';
 import { PlayerAvatar } from '../../hooks/useAvatar';
 import { ownMasterAvatarRef } from '../../utils/avatarService';
+// 2026-11-26 (ON-4) — incoming friend requests + the "Manage Friends" badge.
+import {
+  acceptedFriends, incomingFriendRequests, friendRequestsHeading, friendRequestsBadgeText, friendRowName,
+} from '../../utils/friendRequests';
+import { useFriendRequestStore, friendRequestCountFor } from '../../store/friendRequestStore';
 import { profileTargetOf, profileTargetFromParam } from '../../utils/profileTarget';
 // R3 (contract I1) — which seated table a friend can be invited to; refusals in words.
 import { inviteTableIdOf, isSeatedAt, inviteErrorText, INVITE_KIND_HINT } from '../../utils/tableInvite';
@@ -354,6 +359,12 @@ function SectionHeader({ children }) {
 function InlineFriendsList({ onOpenProfile }) {
   // 2026-06-18 Phase 3b — real friends from poker-server (was sessionStorage mock).
   const [friends, setFriends] = useState([]);
+  // 2026-11-26 (ON-4, contract online C4) — requests TO him ('pending_in'
+  // rows), shown with Accept / Decline. They used to be dropped here, so a
+  // request was never seen (0 friendships ever completed).
+  const [requests, setRequests] = useState([]);
+  const [answering, setAnswering] = useState({}); // userId -> 'accept' | 'decline'
+  const answerTimersRef = useRef(new Map());
   const [inviteSent, setInviteSent] = useState(null);
   // R3 (contract I1) — the server's refusal of an invite sent from here.
   const [inviteNotice, setInviteNotice] = useState(null);
@@ -369,7 +380,15 @@ function InlineFriendsList({ onOpenProfile }) {
   useEffect(() => {
     const s = getSocket();
     if (!s) return undefined;
-    const onList = (d) => setFriends((d?.friends || []).filter((f) => f.status === 'accepted'));
+    const onList = (d) => {
+      const list = Array.isArray(d?.friends) ? d.friends : [];
+      setFriends(acceptedFriends(list));
+      setRequests(incomingFriendRequests(list));
+      // a fresh list is the answer to every Accept / Decline in flight
+      for (const id of answerTimersRef.current.values()) clearTimeout(id);
+      answerTimersRef.current.clear();
+      setAnswering({});
+    };
     const onChanged = () => { if (s.connected) s.emit('getFriends'); };
     // R3 (contract I1) — an invite refused by the server (not seated there,
     // not a joinable table, not a friend, too many, friend offline) is said
@@ -387,8 +406,33 @@ function InlineFriendsList({ onOpenProfile }) {
     s.on('friendError', onFriendError);
     if (s.connected) s.emit('getFriends');
     const t = setTimeout(() => { if (s.connected) s.emit('getFriends'); }, 600);
-    return () => { clearTimeout(t); s.off('friendsList', onList); s.off('friendsChanged', onChanged); s.off('friendError', onFriendError); };
+    const answerTimers = answerTimersRef.current;
+    return () => {
+      clearTimeout(t);
+      for (const id of answerTimers.values()) clearTimeout(id);
+      answerTimers.clear();
+      s.off('friendsList', onList); s.off('friendsChanged', onChanged); s.off('friendError', onFriendError);
+    };
   }, []);
+
+  // ON-4 — Accept = acceptFriendRequest, Decline = removeFriend (the existing
+  // server paths). The server answers with friendsChanged → a fresh list; with
+  // no answer in 10 s the buttons come back and the list is asked for again.
+  const answerRequest = (req, accept) => {
+    const s = getSocket();
+    if (!s?.connected) { setInviteNotice('Not connected — try again in a moment.'); return; }
+    const id = req.userId;
+    setAnswering((a) => ({ ...a, [id]: accept ? 'accept' : 'decline' }));
+    s.emit(accept ? 'acceptFriendRequest' : 'removeFriend', { userId: id });
+    const timers = answerTimersRef.current;
+    if (timers.has(id)) clearTimeout(timers.get(id));
+    timers.set(id, setTimeout(() => {
+      timers.delete(id);
+      setAnswering((a) => { const next = { ...a }; delete next[id]; return next; });
+      const sock = getSocket();
+      if (sock?.connected) sock.emit('getFriends');
+    }, 10000));
+  };
   useEffect(() => {
     if (!inviteNotice) return undefined;
     const t = setTimeout(() => setInviteNotice(null), 6000);
@@ -400,11 +444,7 @@ function InlineFriendsList({ onOpenProfile }) {
   const order = { online: 0, 'in-game': 1, offline: 2 };
   const sortedFriends = [...friends].sort((a, b) => (order[a.presence] ?? 3) - (order[b.presence] ?? 3));
   const onlineCount = friends.filter((f) => f.presence === 'online' || f.presence === 'in-game').length;
-  const friendName = (f) => {
-    const v = f?.displayName ?? f?.username;
-    const t = v === null || v === undefined ? '' : String(v).trim();
-    return t || 'Player';
-  };
+  const friendName = friendRowName;
 
   const handleInvite = (friend) => {
     if (!inviteTableId) return;
@@ -420,10 +460,50 @@ function InlineFriendsList({ onOpenProfile }) {
 
   return (
     <div className="inline-friends-list">
+      {requests.length > 0 && (
+        <div className="inline-friend-requests" role="group" aria-label={friendRequestsHeading(requests.length)}>
+          <div className="inline-friend-requests-title">{friendRequestsHeading(requests.length)}</div>
+          {requests.map((req) => {
+            const name = friendName(req);
+            const target = onOpenProfile ? profileTargetOf(req, name) : null;
+            const busy = answering[req.userId];
+            return (
+              <div key={`req-${req.userId}`} className="inline-friend-card inline-friend-request-card">
+                <div className="inline-friend-avatar" style={{ borderColor: '#ffd24a' }}>
+                  {name.charAt(0).toUpperCase()}
+                </div>
+                <div
+                  className={`inline-friend-info ${target ? 'inline-friend-info--link' : ''}`}
+                  onClick={target ? () => onOpenProfile(target) : undefined}
+                >
+                  <div className="inline-friend-name">{name}</div>
+                  <div className="inline-friend-status inline-friend-request-note">Wants to be your friend</div>
+                </div>
+                <button
+                  type="button"
+                  className="inline-friend-accept-btn"
+                  onClick={() => answerRequest(req, true)}
+                  disabled={!!busy}
+                >
+                  {busy === 'accept' ? 'Accepting…' : 'Accept'}
+                </button>
+                <button
+                  type="button"
+                  className="inline-friend-decline-btn"
+                  onClick={() => answerRequest(req, false)}
+                  disabled={!!busy}
+                >
+                  {busy === 'decline' ? 'Declining…' : 'Decline'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="inline-friends-header">
         <span className="inline-friends-online-count">{onlineCount} / {friends.length} online</span>
       </div>
-      {sortedFriends.length === 0 && (
+      {sortedFriends.length === 0 && requests.length === 0 && (
         <div style={{ padding: 8, color: '#8298c4', fontSize: '0.8rem', textAlign: 'center' }}>
           No friends yet — add some in the Friends panel.
         </div>
@@ -1380,6 +1460,8 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
   // 2026-11-26 (PIC-4) — his own avatar is looked up by HIS master user id
   // (this tab's own sign-in), never by the typed / shown name.
   const ownAvatarRef = useMemo(() => (isLoggedIn && playerUserId != null ? ownMasterAvatarRef() : null), [isLoggedIn, playerUserId]);
+  // ON-4 — friend requests waiting for him (this account's count only).
+  const friendRequestBadge = useFriendRequestStore((s) => friendRequestsBadgeText(friendRequestCountFor(s, playerUserId)));
   const progressHydrated = progress?.hydrated === true;
   const spinUsedToday = progress?.dailySpinClaimed === true; // C5 (the server's Denver day)
   useEffect(() => {
@@ -1920,6 +2002,9 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
         onClick={() => setShowFriends(true)}
       >
         Manage Friends
+        {friendRequestBadge && (
+          <span className="friend-requests-badge" title="Friend requests waiting for you">{friendRequestBadge}</span>
+        )}
       </button>
 
       {/* Leaderboard */}
