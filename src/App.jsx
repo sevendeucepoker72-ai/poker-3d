@@ -169,6 +169,8 @@ class ErrorBoundary extends Component {
 import { useProgressStore, dailyLoginClaimable } from './store/progressStore';
 import { noteFriendRequestCountFrame, noteFriendsListForBadge } from './store/friendRequestStore';
 import { displayNameProblem, requestDisplayName } from './utils/displayNameRules';
+import { masterIdForMe, meRequestInit, mePatchFrom } from './utils/meRefresh';
+import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
@@ -723,32 +725,32 @@ function App() {
         // master account — this tab merged THAT account's roles / VIP. No
         // provable master id (e.g. a Play Online tab without its own OIDC
         // sign-in) → no refresh; the server stays the authority either way.
+        // 2026-11-26 (ON-14, contract online C14) — this never ran: master
+        // ids are uuids, and the old `/^\d+$/` check refused every one. Any
+        // uuid spelling is accepted now (utils/meRefresh.js).
         let masterId = null;
+        let bearer = null;
         try {
-          const sub = oidcSubject(getHttpBearer());
-          masterId = sub && /^\d+$/.test(sub) ? sub : null;
+          bearer = getHttpBearer();
+          masterId = masterIdForMe(oidcSubject(bearer));
         } catch { masterId = null; }
-        if (!masterId) return;
-        // /users/:id/me is fetched unauthenticated (Pattern A contract:
-        // the public-safe shape always contains `roles`, `isVip`,
-        // `vipLevel`, `vipExpiration` for this exact use case). The
-        // auth-server's extraTokenClaims uses the same path; we are a
-        // peer caller.
-        const resp = await fetch(
+        const init = masterId ? meRequestInit(bearer) : null;
+        if (!masterId || !init) return;
+        // ON-14 — sent WITH this tab's own bearer (a JWT access token, else
+        // the JWT id_token; a ticket tab only its own account's): with
+        // REQUIRE_AUTH_ENFORCE=1 the master API refuses an anonymous /me, so
+        // the old unauthenticated call could never work. The SELF answer
+        // also carries email / phone / suspension: only roles / isVip /
+        // vipLevel / vipExpiration are kept (mePatchFrom). Any non-2xx ->
+        // nothing merged.
+        const resp = await fetchWithTimeout(
           `${API_BASE}/users/${encodeURIComponent(masterId)}/me`,
-          { method: 'GET', credentials: 'omit' },
+          init,
+          8000,
         );
         if (cancelled || !resp.ok) return;
         const body = await resp.json().catch(() => null);
-        const user = body?.data || body;
-        if (!user) return;
-
-        const patch = {};
-        if (Array.isArray(user.roles)) patch.userRoles = user.roles;
-        if (typeof user.isVip === 'boolean') patch.isVip = user.isVip;
-        if (typeof user.vipLevel === 'number') patch.vipLevel = user.vipLevel;
-        const vipExp = user.vipExpiration ?? user.vipLevelExpiration ?? null;
-        if (vipExp !== null) patch.vipExpiration = vipExp;
+        const patch = mePatchFrom(body);
         if (!Object.keys(patch).length) return;
 
         const before = useGameStore.getState();
