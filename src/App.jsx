@@ -172,6 +172,7 @@ import { displayNameProblem, requestDisplayName } from './utils/displayNameRules
 import { masterIdForMe, meRequestInit, mePatchFrom } from './utils/meRefresh';
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import { profileReturnPath } from './utils/profileTarget';
+import { profileNamePatch } from './utils/staffRename';
 import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
@@ -1647,6 +1648,20 @@ function App() {
     // ON-4 — the "Manage Friends" badge count (registered below).
     const handleFriendRequestsPending = (data) => { noteFriendRequestCountFrame(data); };
     const handleFriendsListForBadge = (data) => { noteFriendsListForBadge(data); };
+    // 2026-11-26 (names C-16 / C-17; DEC-2 a, DEC-3 a) — the game server
+    // changed this account's name (the website name it follows, or a staff
+    // rename): show it now, not at the next sign-in. A valid name also ends a
+    // waiting choose-a-name prompt (utils/staffRename.profileNamePatch).
+    const handleProfileNameUpdated = (data) => {
+      const patch = profileNamePatch(data);
+      if (!patch) return;
+      try {
+        if (!useGameStore.getState().isLoggedIn) return;
+        useGameStore.getState().setPlayerName(patch.playerName);
+        if (patch.needsUsername === false) useGameStore.setState({ needsUsername: false });
+      } catch { /* best-effort: the next sign-in carries the name */ }
+    };
+    socket.on('profileNameUpdated', handleProfileNameUpdated);
 
     // 2026-07-05 completeness fix — surface server events that were EMITTED but
     // had no client listener, so they fired into the void: tournament bounty,
@@ -2333,6 +2348,7 @@ function App() {
       socket.off('friendRequestReceived');
       socket.off('friendRequestsPending', handleFriendRequestsPending);
       socket.off('friendsList', handleFriendsListForBadge);
+      socket.off('profileNameUpdated', handleProfileNameUpdated);
       socket.off('tableInvite');
       socket.off('tableBroken');
       socket.off('playerMoved');

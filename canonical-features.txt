@@ -1693,3 +1693,10 @@ Chips Won %
 # "This is not mine" also removes this account's own earlier "Not now" binding of the guest key.
 profile-avatar--initials
 unbound from this account
+# Names C-16 / C-17 (2026-11-26, NAME-2 ".online", DEC-2 a / DEC-3 a): a name the game server pushes
+# (the website name it follows, or a staff rename) is shown at once; the admin dashboard's user drawer
+# has a staff Rename (a name, or "Follow website name"); no answer in 8 s = not available yet.
+profileNameUpdated
+adminSetDisplayName
+admin-rename-form
+Rename is not available yet

@@ -6,6 +6,10 @@ import { useCodes, usePromos, codeActions } from '../../store/codeStore';
 import { getSocket } from '../../services/socketService';
 // R2 (APPUI-34) — the server's maintenance state, learned from its broadcasts.
 import { getMaintenanceMode, subscribeMaintenanceMode, noteMaintenanceMode } from '../../services/serverFlags';
+// 2026-11-26 (NAME-2 ".online", contract names C-17, DEC-3 a) — staff rename.
+import {
+  staffRenamePayload, adminUserMatches, STAFF_RENAME_TIMEOUT_MS, STAFF_RENAME_UNAVAILABLE_TEXT,
+} from '../../utils/staffRename';
 import './AdminDashboard.css';
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -210,6 +214,12 @@ export default function AdminDashboard({ onClose }) {
   useEffect(() => subscribeMaintenanceMode((on) => setMaintenanceMode(on)), []);
   const [actionMsg, setActionMsg] = useState(null); // { ok, text } admin-action feedback
   const [serverCodes, setServerCodes] = useState([]); // Batch 5b: real server-backed entry codes
+  // 2026-11-26 (NAME-2 ".online", contract names C-17) — the rename form of
+  // one user ({ userId, name, error }) and the user whose rename is in flight.
+  const [renameDraft, setRenameDraft] = useState(null);
+  const [renamePending, setRenamePending] = useState(null);
+  // { id } box: the "no answer in 8 s" timer (a box so the effect cleanup can clear it)
+  const renameTimerRef = useRef({ id: null });
 
   useEffect(() => {
     const socket = getSocket();
@@ -230,6 +240,8 @@ export default function AdminDashboard({ onClose }) {
       'adminAdjustChipsResult', 'adminKickResult', 'adminIPBanResult',
       'adminToggleAdminResult', 'adminBroadcastResult', 'adminMaintenanceResult',
       'adminForceCloseTableResult',
+      // 2026-11-26 (names C-17) — staff rename: the toast + the refreshed list.
+      'adminSetDisplayNameResult',
     ];
     const onResult = (res) => {
       if (res && typeof res.enabled === 'boolean') { noteMaintenanceMode(res.enabled); setMaintenanceMode(res.enabled); setMaintenancePending(false); }
@@ -243,6 +255,16 @@ export default function AdminDashboard({ onClose }) {
       setTimeout(() => setActionMsg(null), 3000);
     };
     RESULT_EVENTS.forEach((e) => socket.on(e, onResult));
+    // names C-17 — the rename's own answer: stop the 8 s timer; a success
+    // closes the form, a refusal keeps it open with the server's sentence.
+    const renameTimer = renameTimerRef.current;
+    const onRenameResult = (res) => {
+      if (renameTimer.id) { clearTimeout(renameTimer.id); renameTimer.id = null; }
+      setRenamePending(null);
+      if (res && res.success) setRenameDraft(null);
+      else setRenameDraft((d) => (d ? { ...d, error: (res && res.error) || 'Rename failed' } : d));
+    };
+    socket.on('adminSetDisplayNameResult', onRenameResult);
 
     // Batch 5b: real entry codes. Normalize server field names to the client
     // shape the codes UI already uses.
@@ -273,6 +295,8 @@ export default function AdminDashboard({ onClose }) {
     return () => {
       socket.off('adminStats', handleStats);
       RESULT_EVENTS.forEach((e) => socket.off(e, onResult));
+      socket.off('adminSetDisplayNameResult', onRenameResult);
+      if (renameTimer.id) { clearTimeout(renameTimer.id); renameTimer.id = null; }
       socket.off('adminCodesList', onCodesList);
       socket.off('adminCodesGenerated', onCodesGenerated);
       socket.off('adminCodeRevoked', onCodeRevoked);
@@ -311,7 +335,32 @@ export default function AdminDashboard({ onClose }) {
   };
   const handleForceCloseTable = (tableId) => { getSocket()?.emit('adminForceCloseTable', { tableId }); setActiveTables((p) => p.filter((t) => t.id !== tableId)); };
 
-  const filteredUsers = users.filter((u) => u.username?.toLowerCase().includes(searchQuery.toLowerCase()));
+  // 2026-11-26 (NAME-2 ".online", contract names C-17, DEC-3 a) — staff rename
+  // of a player's display name: a name (display-name rule), or "Follow website
+  // name" (`name: null`). The server gates it to website site admins and
+  // audits it. An older game server never answers: after 8 s the form says
+  // "Rename is not available yet" and comes back.
+  const startRename = (user) => setRenameDraft({ userId: user.id, name: typeof user.displayName === 'string' ? user.displayName : '', error: '' });
+  const sendRename = (followWebsite) => {
+    if (!renameDraft || renamePending !== null) return;
+    const r = staffRenamePayload(renameDraft.userId, renameDraft.name, { followWebsite });
+    if (r.problem) { setRenameDraft((d) => (d ? { ...d, error: r.problem } : d)); return; }
+    const socket = getSocket();
+    if (!socket?.connected) { setRenameDraft((d) => (d ? { ...d, error: 'Not connected.' } : d)); return; }
+    const timer = renameTimerRef.current;
+    if (timer.id) clearTimeout(timer.id);
+    setRenamePending(r.payload.userId);
+    setRenameDraft((d) => (d ? { ...d, error: '' } : d));
+    timer.id = setTimeout(() => {
+      timer.id = null;
+      setRenamePending(null);
+      setRenameDraft((d) => (d ? { ...d, error: STAFF_RENAME_UNAVAILABLE_TEXT } : d));
+    }, STAFF_RENAME_TIMEOUT_MS);
+    socket.emit('adminSetDisplayName', r.payload);
+  };
+
+  // Search by login username OR display name (a staff rename finds the player by the name players see).
+  const filteredUsers = users.filter((u) => adminUserMatches(u, searchQuery));
 
   // ── Shared styles ──
   const inp = {
@@ -749,7 +798,10 @@ export default function AdminDashboard({ onClose }) {
                 <div className="admin-user-avatar">{user.username?.charAt(0).toUpperCase()}</div>
                 <div>
                   <div className="admin-user-name">{user.username}{user.isAdmin && ' 👑'}</div>
-                  <div className="admin-user-meta">{(user.chips || 0).toLocaleString()} chips · Lv.{user.level || 1}</div>
+                  <div className="admin-user-meta">
+                    {typeof user.displayName === 'string' && user.displayName ? `Shown as ${user.displayName} · ` : ''}
+                    {(user.chips || 0).toLocaleString()} chips · Lv.{user.level || 1}
+                  </div>
                 </div>
               </div>
               <div className="admin-user-actions">
@@ -791,7 +843,33 @@ export default function AdminDashboard({ onClose }) {
                   <button onClick={() => handleToggleAdmin(user.id)} style={btn('rgba(251,191,36,0.08)', '#FBBF24', 'rgba(251,191,36,0.2)')}>
                     {user.isAdmin ? 'Remove Admin' : 'Make Admin'}
                   </button>
+                  <button className="admin-rename-btn" onClick={() => startRename(user)} style={btn('rgba(147,197,253,0.1)', '#93C5FD', 'rgba(147,197,253,0.25)')}>
+                    Rename
+                  </button>
                 </div>
+                {/* names C-17 — staff rename (site admins; audited by the game server). */}
+                {renameDraft?.userId === user.id && (
+                  <div className="admin-rename-form" style={{ marginTop: 10, background: 'rgba(147,197,253,0.06)', border: '1px solid rgba(147,197,253,0.2)', borderRadius: 8, padding: 10 }}>
+                    <label style={lbl} htmlFor={`admin-rename-${user.id}`}>Display name players see (2-20 characters: letters, numbers, spaces, _ . &apos; -)</label>
+                    <input
+                      id={`admin-rename-${user.id}`}
+                      style={inp}
+                      type="text"
+                      maxLength={20}
+                      value={renameDraft.name}
+                      onChange={(e) => { const v = e.target.value; setRenameDraft((d) => (d ? { ...d, name: v, error: '' } : d)); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') sendRename(false); }}
+                    />
+                    {renameDraft.error && <div style={{ color: '#93C5FD', fontSize: '0.75rem', marginTop: 6 }}>{renameDraft.error}</div>}
+                    <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <button onClick={() => setRenameDraft(null)} style={btn('rgba(255,255,255,0.06)', '#aaa', 'rgba(255,255,255,0.1)')}>Cancel</button>
+                      <button onClick={() => sendRename(true)} disabled={renamePending !== null} style={btn('rgba(147,197,253,0.12)', '#93C5FD', 'rgba(147,197,253,0.3)')}>Follow website name</button>
+                      <button onClick={() => sendRename(false)} disabled={renamePending !== null} style={btn('rgba(251,191,36,0.2)', '#FBBF24', 'rgba(251,191,36,0.35)')}>
+                        {renamePending === user.id ? 'Saving…' : 'Save name'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
