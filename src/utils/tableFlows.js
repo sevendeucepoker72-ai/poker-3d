@@ -81,13 +81,18 @@ export const BOOT_RESTORE_MAX_AGE_MS = 30000;
  * the full gameState) BEFORE the boot sign-in's loginResult, so the store's
  * login() put the player in the lobby while his seat kept playing. Once the
  * sign-in lands: open the table when the restore is recent, the screen is the
- * lobby (never over 'chooseUsername' or another screen), and the table store
- * still shows that seat (same table, a seat, not watching).
+ * lobby or the choose-a-name screen (never over another screen), and the table
+ * store still shows that seat (same table, a seat, not watching).
+ *
+ * 2026-11-26 (ON-8 / ON-9, contract online C8.1) — 'chooseUsername' too: a
+ * seated player whose sign-in says he still needs a name goes to his table
+ * first (it used to leave him on the name screen while his seat was blinded
+ * off); the name prompt waits for the lobby (lobbyOrNamePrompt).
  */
 export function bootRestoreShowsTable(pending, { screen, gameState, isSpectating, now = Date.now() } = {}) {
   if (!pending || typeof pending !== 'object') return false;
   if (!(Number(pending.at) > 0) || now - Number(pending.at) > BOOT_RESTORE_MAX_AGE_MS) return false;
-  if (screen !== 'lobby') return false;
+  if (screen !== 'lobby' && screen !== 'chooseUsername') return false;
   if (!gameState || typeof gameState !== 'object' || isSpectating || gameState.isSpectator === true) return false;
   if (!(Number(gameState.yourSeat) >= 0)) return false;
   const want = idStr(pending.tableId);
@@ -102,6 +107,33 @@ export function bootRestoreShowsTable(pending, { screen, gameState, isSpectating
 export function loginKeepsTable({ screen, gameState, isSpectating } = {}) {
   return screen === 'table' && !!gameState && !isSpectating && gameState.isSpectator !== true
     && Number(gameState.yourSeat) >= 0;
+}
+
+/**
+ * The screen a sign-in answer (`loginResult.userData`) opens, from `current`
+ * (the screen on show) and `keepTable` (the F140 live-seat probe App
+ * registers). 2026-11-26 (ON-8 / ON-9, contract online C8.1): the live-seat
+ * probe is checked BEFORE `needsUsername` - a sign-in that lands while he is
+ * seated keeps him at his table (a newer poker-server asks more accounts for
+ * a name, and the name screen used to take him off the table while his seat
+ * was blinded off). The store keeps `needsUsername`, so the choose-a-name
+ * prompt shows at his next lobby visit (lobbyOrNamePrompt).
+ */
+export function screenAfterSignInFor(userData, current, keepTable) {
+  if (current === 'table' && typeof keepTable === 'function') {
+    try { if (keepTable()) return 'table'; } catch { /* the rules below, as before */ }
+  }
+  if (userData && userData.needsUsername) return 'chooseUsername';
+  return 'lobby';
+}
+
+/**
+ * ON-8 / ON-9 (C8.1) — the choose-a-name prompt that waited while he played:
+ * a move to the lobby while the signed-in account still needs a name opens
+ * the choose-a-name screen instead. Every other screen is unchanged.
+ */
+export function lobbyOrNamePrompt(screen, { isLoggedIn, needsUsername } = {}) {
+  return screen === 'lobby' && isLoggedIn && needsUsername ? 'chooseUsername' : screen;
 }
 
 // ── New-hand card wipe (G174) ───────────────────────────────────────────────

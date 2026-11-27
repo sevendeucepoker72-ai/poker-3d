@@ -50,13 +50,72 @@ test('initialsOf: contract 1.3 vectors', () => {
   assert.equal(A.initialsOf("o'neil mary-kate"), 'OK');
 });
 
-test('absAvatarUrl: root-relative paths get the API base; absolute / data pass through', () => {
+test('absAvatarUrlFrom: root-relative paths get the API base; absolute / data pass through', () => {
   const base = 'https://api.example/poker-api';
-  assert.equal(A.absAvatarUrl('/public/players/x/avatar?v=1', base), `${base}/public/players/x/avatar?v=1`);
-  assert.equal(A.absAvatarUrl('public/players/x/avatar', base), `${base}/public/players/x/avatar`);
-  assert.equal(A.absAvatarUrl('https://cdn.example/a.png', base), 'https://cdn.example/a.png');
-  assert.equal(A.absAvatarUrl('data:image/png;base64,AA', base), 'data:image/png;base64,AA');
-  assert.equal(A.absAvatarUrl(null, base), null);
+  assert.equal(A.absAvatarUrlFrom('/public/players/x/avatar?v=1', base), `${base}/public/players/x/avatar?v=1`);
+  assert.equal(A.absAvatarUrlFrom('public/players/x/avatar', base), `${base}/public/players/x/avatar`);
+  assert.equal(A.absAvatarUrlFrom('https://cdn.example/a.png', base), 'https://cdn.example/a.png');
+  assert.equal(A.absAvatarUrlFrom('data:image/png;base64,AA', base), 'data:image/png;base64,AA');
+  assert.equal(A.absAvatarUrlFrom(null, base), null);
+});
+
+test('absAvatarUrl(u): contract D-4 one-argument shape, prefixed with the master API base', () => {
+  const base = 'https://api.example/poker-api';
+  A.setAvatarApiBase(`${base}/`); // a trailing slash is dropped
+  try {
+    assert.equal(A.absAvatarUrl.length, 1, 'one argument, as the contract writes it');
+    assert.equal(A.absAvatarUrl(`/public/players/${UID}/avatar?v=2`), `${base}/public/players/${UID}/avatar?v=2`);
+    assert.equal(A.absAvatarUrl('https://cdn.example/a.png'), 'https://cdn.example/a.png');
+    assert.equal(A.absAvatarUrl(''), null);
+    // avatarInfoFromDisplay without an explicit base uses the same one
+    assert.equal(A.avatarInfoFromDisplay({ avatar: { type: 'upload', url: '/p/a' } }, undefined, 1).url, `${base}/p/a`);
+  } finally {
+    A.setAvatarApiBase('');
+  }
+  // avatarService sets it once, from config.API_BASE
+  const svc = code('utils/avatarService.js');
+  assert.ok(svc.includes('setAvatarApiBase(MASTER_API);'));
+});
+
+test('createAvatarMemo: fresh for the TTL, last-known after it, expiry, change listeners', () => {
+  let now = 1_000_000;
+  const ttl = 60 * 60 * 1000;
+  const memo = A.createAvatarMemo(ttl, () => now);
+  const seen = [];
+  const off = memo.subscribe((k) => seen.push(k));
+  assert.equal(memo.fresh(UID), null);
+  assert.equal(memo.last(UID), null);
+  assert.equal(memo.expiresInMs(UID), null, 'nothing cached');
+  const info = { type: 'upload', url: 'https://x/a.png', showAs: 'photo', fetchedAt: now };
+  memo.put(UID, info);
+  assert.deepEqual(seen, [UID], 'a stored answer is announced');
+  assert.equal(memo.fresh(UID), info);
+  assert.equal(memo.expiresInMs(UID), ttl);
+  now += ttl - 1;
+  assert.equal(memo.fresh(UID), info);
+  assert.equal(memo.expiresInMs(UID), 1);
+  now += 1;
+  assert.equal(memo.fresh(UID), null, 'expired after the hour');
+  assert.equal(memo.last(UID), info, 'but still the last known info (a seat keeps drawing it)');
+  assert.equal(memo.expiresInMs(UID), 0);
+  assert.equal(memo.forget(UID), true);
+  assert.deepEqual(seen, [UID, UID], 'a forget is announced too');
+  assert.equal(memo.last(UID), null);
+  assert.equal(memo.forget(UID), false, 'nothing to forget');
+  off();
+  memo.put(UID, info);
+  assert.equal(seen.length, 2, 'unsubscribed');
+  // a throwing listener never stops the others
+  const memo2 = A.createAvatarMemo(ttl, () => now);
+  let ok = 0;
+  memo2.subscribe(() => { throw new Error('x'); });
+  memo2.subscribe(() => { ok += 1; });
+  memo2.put(UID, { fetchedAt: now });
+  assert.equal(ok, 1);
+  memo2.load({ [UID]: { fetchedAt: now } });
+  assert.ok(memo2.fresh(UID));
+  memo2.load([1]);
+  assert.equal(memo2.last(UID), null);
 });
 
 test('avatarInfoFromDisplay: the cached info (absolute url, showAs, initials)', () => {
@@ -94,6 +153,29 @@ test('initials colours are blue / gold, never a per-name hue', () => {
   const hook = code('hooks/useAvatar.jsx');
   assert.ok(!/noRedHue|hsl\(/.test(hook), 'PlayerAvatar no longer hashes the name into a hue');
   assert.ok(hook.includes('INITIALS_GRADIENT') && hook.includes('INITIALS_FG'));
+  // the .online profile card (opened by "Change name") uses the same blue / gold initials
+  const profile = code('components/ui/PlayerProfile.jsx');
+  assert.ok(!/nameToColor|noRedHue|hsl\(/.test(profile), 'no per-name hue on the profile card');
+  assert.ok(profile.includes('{ background: INITIALS_GRADIENT, color: INITIALS_FG }'));
+  assert.ok(profile.includes('const initials = initialsOf(shownName);'));
+  assert.ok(profile.includes('style={PROFILE_AVATAR_STYLE}'));
+});
+
+test('static: a mounted avatar keeps its last info and asks again when the hour is up', () => {
+  const hook = code('hooks/useAvatar.jsx');
+  // no "cache hit -> never fetch again" early return (it dropped to initials after 1 h)
+  assert.ok(!hook.includes('if (!key || getAvatarInfo(key)) return undefined;'));
+  assert.ok(hook.includes('getAvatarInfo(key) || (held && held.info) || getLastAvatarInfo(key)'), 'fresh, else held, else last known');
+  assert.ok(hook.includes('schedule(msLeft + REFRESH_SLACK_MS)'), 'a cache hit asks again at expiry');
+  assert.ok(hook.includes('schedule((avatarExpiresInMs(key) ?? 0) + REFRESH_SLACK_MS)'), 'every adopted answer asks again at its expiry');
+  assert.ok(hook.includes('onAvatarChange('), 'told about other lookups and forgetAvatar');
+  assert.ok(hook.includes('schedule(AVATAR_RETRY_MS)'), 'a failed lookup is tried again later');
+  assert.ok(/return \(\) => \{\s*live = false;\s*if \(timer\) clearTimeout\(timer\);\s*off\(\);/.test(hook), 'cleanup clears the timer and the listener');
+  const svc = code('utils/avatarService.js');
+  for (const name of ['getLastAvatarInfo', 'avatarExpiresInMs', 'onAvatarChange']) {
+    assert.ok(svc.includes(`export function ${name}(`), name);
+  }
+  assert.ok(/export function forgetAvatar\([\s\S]*?memo\.forget\(key\)/.test(svc), 'forgetAvatar tells the mounted avatars');
 });
 
 test('static: lookups are keyed by avatarRef, never by a name; no auth header', () => {

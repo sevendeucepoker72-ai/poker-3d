@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { getAvatarInfo, preloadAvatar } from '../utils/avatarService';
+import {
+  getAvatarInfo, getLastAvatarInfo, avatarExpiresInMs, onAvatarChange, preloadAvatar,
+} from '../utils/avatarService';
 import { safeName } from '../utils/tablePayload';
 import {
   avatarLookupKey, avatarShowAs, initialsOf, INITIALS_FG, INITIALS_GRADIENT, DEFAULT_CHIP_EMOJIS,
@@ -19,23 +21,76 @@ import {
  * that is not a uuid — a name, a local id, null — is never looked up: info
  * stays null and the caller draws initials. `showAs` is the one rule
  * (utils/avatarDisplay.avatarShowAs).
+ *
+ * PIC-4 review fix (2026-11-26): the cache entry lives 1 hour now, and a seat
+ * that mounted on a cache hit used to read the entry only - when the hour was
+ * up it drew initials for the rest of the game (nothing asked again). Now a
+ * mounted avatar (a) keeps the last info it knew (its own last answer, else
+ * the cache's last known entry, getLastAvatarInfo) while a refresh is in
+ * flight or after a failed one, so it never drops back to initials, and (b)
+ * asks again when its entry expires (avatarExpiresInMs) and whenever the
+ * cache tells it the entry changed (onAvatarChange: another lookup answered,
+ * or forgetAvatar after his own approved upload). So a seat that stays
+ * mounted shows a newly approved photo within the hour.
  */
+// A failed lookup (no answer at all) is tried again this much later.
+const AVATAR_RETRY_MS = 5 * 60 * 1000;
+// Ask again just after the entry's expiry (never in a tight loop).
+const REFRESH_SLACK_MS = 250;
+
 export function useAvatar(avatarRef) {
   const key = avatarLookupKey(avatarRef);
-  // The answer of the lookup this hook started, for the key it was asked for.
-  const [fetched, setFetched] = useState(null); // { key, info } | null
+  // The last answer this hook got for the key it was asked for (a lookup it
+  // started, or a cache change it was told about).
+  const [answer, setAnswer] = useState(null); // { key, info, answered } | null
 
   useEffect(() => {
-    if (!key || getAvatarInfo(key)) return undefined;
+    if (!key) return undefined;
     let live = true;
-    preloadAvatar(key).then((result) => {
-      if (live) setFetched({ key, info: result || null });
+    let timer = null;
+    function schedule(ms) {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(refresh, Math.max(REFRESH_SLACK_MS, ms));
+    }
+    // Take the cache's fresh entry, and ask again when it expires.
+    function adoptCached() {
+      const cached = getAvatarInfo(key);
+      if (!cached) return false;
+      setAnswer({ key, info: cached, answered: true });
+      schedule((avatarExpiresInMs(key) ?? 0) + REFRESH_SLACK_MS);
+      return true;
+    }
+    function refresh() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      preloadAvatar(key).then((result) => {
+        if (!live) return;
+        if (result && adoptCached()) return;
+        // No answer (network) - keep what this hook last showed, try later.
+        setAnswer((prev) => ({
+          key,
+          info: result || (prev && prev.key === key ? prev.info : null),
+          answered: true,
+        }));
+        schedule(AVATAR_RETRY_MS);
+      });
+    }
+    const off = onAvatarChange((changed) => {
+      if (!live || changed !== key) return;
+      if (!adoptCached()) refresh(); // forgotten (his own new photo): ask again
     });
-    return () => { live = false; };
+    const msLeft = getAvatarInfo(key) ? avatarExpiresInMs(key) : null;
+    if (msLeft === null || msLeft === undefined) refresh();
+    else schedule(msLeft + REFRESH_SLACK_MS);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      off();
+    };
   }, [key]);
 
-  const answered = !!fetched && fetched.key === key;
-  const shownInfo = key ? (getAvatarInfo(key) || (answered ? fetched.info : null)) : null;
+  const held = answer && answer.key === key ? answer : null;
+  const answered = !!(held && held.answered);
+  const shownInfo = key ? (getAvatarInfo(key) || (held && held.info) || getLastAvatarInfo(key)) : null;
   const showAs = avatarShowAs(shownInfo);
   // the auto-assigned chip presets are never a picked avatar (extra guard, contract 1.2)
   const emoji = showAs === 'emoji' && !DEFAULT_CHIP_EMOJIS.includes(shownInfo.emoji) ? shownInfo.emoji : null;

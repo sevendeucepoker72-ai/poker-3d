@@ -51,7 +51,10 @@
 // `displayName`, "a guest account" when an older server sends none) and has
 // "This is not mine" (notMineGuestCarryOver): it neither binds nor forgets the
 // key, it only records `{userId, tokenTail}` on this device so THIS account is
-// not asked again about that guest. A Sign Out no longer forgets the key
+// not asked again about that guest - and if THIS account had bound the key
+// earlier with "Not now", that binding is removed (releaseGuestCredentialFrom),
+// so the key is offered to the guest's real owner again instead of staying
+// stranded on an account that said it is not theirs. A Sign Out no longer forgets the key
 // (tokenStorage.clearStashedGuestCredentialOnSignOut); only "Yes, leave it
 // behind" or a definitive server answer does. `carry_over_closed` (the server
 // stops carry-overs after March 31, 2027) is definitive: the key is forgotten.
@@ -59,6 +62,7 @@ import { create } from 'zustand';
 import {
   getAuthToken, isLegacyLocalToken, getStashedGuestCredential, clearStashedGuestCredential,
   getStashedGuestDeferredBy, deferGuestCredentialFor, isGuestNotMineFor, recordGuestNotMine,
+  releaseGuestCredentialFrom,
 } from './tokenStorage';
 import { guestShownName, GUEST_CARRY_CLOSED_TEXT } from '../utils/guestCarryText';
 import { getSocket } from './socketService';
@@ -214,7 +218,8 @@ export async function maybeOfferGuestCarryOver({ attempt = 0 } = {}) {
   if (useGuestCarryStore.getState().phase !== 'idle') return;
   const key = `${st.userId}|${guestToken.slice(-24)}`;
   // T7 — put off with "Not now" by ANOTHER account: offered again only to
-  // that account (kept untouched for it; its explicit Sign Out forgets it).
+  // that account (kept untouched for it until it claims it, declines it, or
+  // says "This is not mine" - which unbinds it; no Sign Out forgets it, ON-12).
   const deferredBy = getStashedGuestDeferredBy();
   if (deferredBy && deferredBy !== String(st.userId)) {
     if (_boundElsewhereLogged !== key) {
@@ -357,17 +362,22 @@ export const dismissGuestCarryOver = postponeGuestCarryOver;
  * ON-12 — "This is not mine": hide the offer and remember, on this device, that
  * THIS account is not that guest (it is not asked again about that guest
  * token). The key is neither bound to this account nor forgotten: it stays for
- * the guest's real owner.
+ * the guest's real owner. If THIS account had bound it earlier ("Not now"),
+ * the binding is removed first (releaseGuestCredentialFrom) - a bound key is
+ * offered to nobody else, so otherwise the real owner could never get it.
  */
 export function notMineGuestCarryOver() {
   const ui = useGuestCarryStore.getState();
   if (ui.phase !== 'offer') return;
   const token = _offerToken || getStashedGuestCredential();
+  const userId = useGameStore.getState().userId;
+  let released = false;
   let recorded = false;
-  try { recorded = recordGuestNotMine(useGameStore.getState().userId, token); } catch { /* keep it simple */ }
+  try { released = releaseGuestCredentialFrom(userId, token); } catch { /* stays as it was */ }
+  try { recorded = recordGuestNotMine(userId, token); } catch { /* keep it simple */ }
   _offerToken = null;
   setUi({ phase: 'idle', offer: null, message: null, retryable: false });
-  try { console.warn(`[guest-carry] not mine — key kept for its owner${recorded ? '' : ' (not recorded)'}`); } catch { /* ignore */ }
+  try { console.warn(`[guest-carry] not mine — key kept for its owner${released ? ' (unbound from this account)' : ''}${recorded ? '' : ' (not recorded)'}`); } catch { /* ignore */ }
 }
 
 /** "Don't bring it over" — ask for confirmation first; nothing is forgotten yet. */

@@ -18,6 +18,10 @@
  *  - The cache key stays `poker-avatar-cache-v2` (a canonical-features lock);
  *    on load every entry not keyed by a uuid (the old name-keyed ones) is
  *    dropped. Entries live 1 hour, so a newly approved photo shows within the hour.
+ *  - A mounted avatar (hooks/useAvatar) keeps the LAST known info when an entry
+ *    expires (getLastAvatarInfo) and asks again when it does (avatarExpiresInMs
+ *    + onAvatarChange), so it never drops back to initials mid-game and a
+ *    seat that stays mounted still picks up a newly approved photo.
  *
  * Cache shape: { type, url (absolute), emoji, presetId, frameId, showAs, initials, fetchedAt }
  * Consumers (hooks/useAvatar.jsx PlayerAvatar, scene/AppSeatAvatar) draw
@@ -33,8 +37,12 @@ import { API_BASE as MASTER_API } from '../config';
 import { getHttpBearer, oidcSubject } from '../services/tokenStorage';
 import { getTabSession } from '../services/tabSession';
 import {
-  avatarLookupKey, avatarInfoFromDisplay, emptyAvatarInfo, prunedAvatarCache,
+  avatarLookupKey, avatarInfoFromDisplay, emptyAvatarInfo, prunedAvatarCache, createAvatarMemo,
+  setAvatarApiBase,
 } from './avatarDisplay';
+
+// avatarDisplay.absAvatarUrl(u) prefixes this (contract D-4 / avatars 1.5).
+setAvatarApiBase(MASTER_API);
 
 const CACHE_KEY = 'poker-avatar-cache-v2';  // canonical-features lock — keep the name
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour (was 24 h): an approved photo shows within the hour
@@ -45,22 +53,29 @@ const CACHE_TTL = 60 * 60 * 1000; // 1 hour (was 24 h): an approved photo shows 
 const AVATAR_FETCH_TIMEOUT_MS = 8000;
 
 // In-memory cache: master user id -> { type, url, emoji, presetId, frameId, showAs, initials, fetchedAt }
-let memCache = {};
+// (utils/avatarDisplay.createAvatarMemo: fresh / last-known / expiry / change listeners).
+const memo = createAvatarMemo(CACHE_TTL);
 
 // Load from sessionStorage on init: only uuid-keyed, unexpired entries.
 try {
   const stored = sessionStorage.getItem(CACHE_KEY);
-  if (stored) memCache = prunedAvatarCache(JSON.parse(stored), Date.now(), CACHE_TTL);
+  if (stored) memo.load(prunedAvatarCache(JSON.parse(stored), Date.now(), CACHE_TTL));
 } catch { /* ignore */ }
 
 function saveToStorage() {
   try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify(memCache));
+    sessionStorage.setItem(CACHE_KEY, JSON.stringify(memo.snapshot()));
   } catch { /* ignore */ }
 }
 
 // Pending fetches to avoid duplicate requests
 const pending = new Map();
+
+// Store one answer and tell the mounted avatars (memo.put emits), then save.
+function saveAndTell(key, info) {
+  memo.put(key, info);
+  saveToStorage();
+}
 
 /**
  * Get cached avatar info for a player (by master user id). Returns null if
@@ -70,11 +85,39 @@ const pending = new Map();
 export function getAvatarInfo(avatarRef) {
   const key = avatarLookupKey(avatarRef);
   if (!key) return null;
-  const entry = memCache[key];
-  if (entry && Date.now() - entry.fetchedAt < CACHE_TTL) {
-    return entry;
-  }
-  return null;
+  return memo.fresh(key);
+}
+
+/**
+ * PIC-4 review fix (2026-11-26) — the LAST known avatar info for a player, even
+ * when it is older than the 1-hour cache life (null when never fetched or
+ * forgotten). A mounted seat / row keeps drawing it while its refresh is in
+ * flight (or after a failed one), so a photo or emoji never drops back to
+ * initials just because the hour is up.
+ */
+export function getLastAvatarInfo(avatarRef) {
+  const key = avatarLookupKey(avatarRef);
+  if (!key) return null;
+  return memo.last(key);
+}
+
+/**
+ * Milliseconds until a player's cached avatar info expires (0 = expired,
+ * null = nothing cached). hooks/useAvatar asks again then, so a seat that
+ * stays mounted shows a newly approved photo within the hour.
+ */
+export function avatarExpiresInMs(avatarRef) {
+  const key = avatarLookupKey(avatarRef);
+  if (!key) return null;
+  return memo.expiresInMs(key);
+}
+
+/**
+ * Listen for cache changes: `fn(masterUserId)` runs when a player's entry is
+ * stored (a lookup answered) or forgotten (forgetAvatar). Returns the unsubscribe.
+ */
+export function onAvatarChange(fn) {
+  return memo.subscribe(fn);
 }
 
 /**
@@ -111,14 +154,12 @@ export async function preloadAvatar(avatarRef) {
       if (!res.ok) {
         // Cache a brief negative so we don't hammer the API.
         const empty = emptyAvatarInfo();
-        memCache[key] = empty;
-        saveToStorage();
+        saveAndTell(key, empty);
         return empty;
       }
       const data = await res.json();
       const info = avatarInfoFromDisplay(data, MASTER_API);
-      memCache[key] = info;
-      saveToStorage();
+      saveAndTell(key, info);
       return info;
     } catch {
       return null;
@@ -152,11 +193,13 @@ export function useAvatar(avatarRef) {
   return getAvatarInfo(avatarRef);
 }
 
-/** Drop one player's cached avatar (his own after an approved upload). */
+/**
+ * Drop one player's cached avatar (his own after an approved upload). The
+ * mounted avatars for that player are told (onAvatarChange) and ask again.
+ */
 export function forgetAvatar(avatarRef) {
   const key = avatarLookupKey(avatarRef);
-  if (!key || !memCache[key]) return;
-  delete memCache[key];
+  if (!key || !memo.forget(key)) return;
   saveToStorage();
 }
 

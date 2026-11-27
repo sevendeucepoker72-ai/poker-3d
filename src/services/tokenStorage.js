@@ -527,9 +527,12 @@ export function getStashedGuestCredential() {
  * T7 (2026-10-09) — the account (local user id, string) that put the
  * carry-over offer for the set-aside guest token off with "Not now", or null
  * when the token is not bound to anyone yet. A bound token is offered again
- * ONLY to that account (guestCarryOver.maybeOfferGuestCarryOver), and only
- * THAT account's explicit Sign Out forgets it
- * (clearStashedGuestCredentialOnSignOut, from gameStore.tearDownSession).
+ * ONLY to that account (guestCarryOver.maybeOfferGuestCarryOver). It stays
+ * bound until that account claims it, declines it ("Yes, leave it behind"),
+ * the server gives a definitive answer, or that account says "This is not
+ * mine" (releaseGuestCredentialFrom: unbound again, so the guest's real owner
+ * can be offered it). Since 2026-11-26 (ON-12) no Sign Out forgets it
+ * (clearStashedGuestCredentialOnSignOut).
  */
 export function getStashedGuestDeferredBy() {
   const rec = readStashedGuestRecord();
@@ -549,6 +552,23 @@ export function deferGuestCredentialFor(userId, expectToken) {
   if (!rec) return false;
   if (expectToken && rec.token !== expectToken) return false;
   return safeSet(rec.store, GUEST_CLAIM_KEY, JSON.stringify({ token: rec.token, savedAt: rec.savedAt, deferredBy: id }));
+}
+
+/**
+ * ON-12 review fix (2026-11-26) — "This is not mine" from the account that
+ * had bound the guest token with "Not now": remove THAT binding, so the key
+ * is unbound again and the guest's real owner can be offered it on this
+ * device (a bound key is offered to nobody else). Only when the stash is
+ * bound to `userId` and still holds `expectToken`; never binds, never
+ * forgets, never touches another account's binding. Written back to the store
+ * it already lives in. Returns true when a binding was removed.
+ */
+export function releaseGuestCredentialFrom(userId, expectToken) {
+  const id = userId === null || userId === undefined ? '' : String(userId).trim();
+  if (!id || !expectToken) return false;
+  const rec = readStashedGuestRecord();
+  if (!rec || rec.deferredBy !== id || rec.token !== expectToken) return false;
+  return safeSet(rec.store, GUEST_CLAIM_KEY, JSON.stringify({ token: rec.token, savedAt: rec.savedAt }));
 }
 
 /** Forget the set-aside guest token (answered, claimed, or not a guest). */

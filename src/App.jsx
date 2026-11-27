@@ -387,6 +387,9 @@ function ChooseUsernameScreen() {
       setLoading(false);
       if (r.success) {
         useGameStore.getState().setPlayerName(r.displayName);
+        // ON-8 / ON-9 (C8.1) — he has a name now: the lobby is the lobby
+        // again (setScreen sends a needs-a-name account back here).
+        useGameStore.setState({ needsUsername: false });
         useGameStore.getState().setScreen('lobby');
       } else {
         setError(r.text);

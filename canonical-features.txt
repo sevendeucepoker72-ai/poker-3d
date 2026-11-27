@@ -1689,3 +1689,7 @@ Guest progress from
 carry_over_closed
 # ON-15 (2026-11-26): the club member card labels the server's chip ratio "Chips Won %" (was "Win Rate").
 Chips Won %
+# Review fixes 2026-11-26: the .online profile card's circle is blue/gold initials (never a per-name hue);
+# "This is not mine" also removes this account's own earlier "Not now" binding of the guest key.
+profile-avatar--initials
+unbound from this account

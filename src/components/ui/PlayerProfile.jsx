@@ -7,7 +7,7 @@ import { SEASON_BADGES, PROFILE_BGS, vipXpTierFor } from '../../utils/economyCat
 import { ownHandResult } from '../../utils/handLog';
 import { useDetailedStats } from '../../hooks/useDetailedStats';
 import { isPublicId, profileRequestOf, profileAnswerMatches, profileLink, friendRequestOf } from '../../utils/profileTarget';
-import { noRedHue } from '../../utils/noRedHue';
+import { initialsOf, INITIALS_GRADIENT, INITIALS_FG } from '../../utils/avatarDisplay';
 import { displayNameProblem, requestDisplayName } from '../../utils/displayNameRules';
 import './PlayerProfile.css';
 
@@ -37,16 +37,12 @@ function validateDisplayName(name) {
   return problem ? problem.text : null;
 }
 
-// Generate a deterministic color from a name
-function nameToColor(name = '') {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  // R3 (APPUI-P3-7) — no red: a hash that lands on red / rose moves to blue.
-  const hue = noRedHue(Math.abs(hash) % 360);
-  return `hsl(${hue}, 65%, 45%)`;
-}
+// 2026-11-26 (PIC-4 review fix; DEC-5, contract avatars 1.3 / 1.4) — the
+// header circle is the player's initials in blue / gold, the same look as the
+// lobby profile tab and the seats (utils/avatarDisplay). It was a colour
+// hashed from the name (green / purple / teal), so "Change name" opened a
+// different-coloured circle for the same account. Never a per-name hue.
+const PROFILE_AVATAR_STYLE = { background: INITIALS_GRADIENT, color: INITIALS_FG };
 
 // Simple SVG line chart
 function SessionChart({ values }) {
@@ -220,6 +216,9 @@ export default function PlayerProfile({ target, socket, onClose, onViewReplay })
       if (r.success) {
         setLocalName(r.displayName);
         try { useGameStore.getState().setPlayerName(r.displayName); } catch { /* ignore */ }
+        // ON-8 / ON-9 (C8.1) — a name picked here (e.g. at the table) also
+        // ends the choose-a-name prompt that was waiting for the lobby.
+        try { useGameStore.setState({ needsUsername: false }); } catch { /* ignore */ }
         setEditingName(false);
       } else {
         setNameError(r.text);
@@ -337,8 +336,7 @@ export default function PlayerProfile({ target, socket, onClose, onViewReplay })
   }
 
   const shownName = view.name || 'Player';
-  const avatarColor = nameToColor(shownName);
-  const initial = (shownName[0] ?? '?').toUpperCase();
+  const initials = initialsOf(shownName);
   const rankInfo = getRankFromElo(view.elo);
   const visibleAchievements = showAllAchievements ? view.achievements : view.achievements.slice(0, 12);
 
@@ -349,8 +347,8 @@ export default function PlayerProfile({ target, socket, onClose, onViewReplay })
 
         {/* Header card */}
         <div className="profile-header-card" style={view.bg ? { background: view.bg } : undefined}>
-          <div className="profile-avatar" style={{ backgroundColor: avatarColor }}>
-            {initial}
+          <div className="profile-avatar profile-avatar--initials" style={PROFILE_AVATAR_STYLE} aria-hidden="true">
+            {initials}
           </div>
           <div className="profile-header-info">
             {editingName ? (

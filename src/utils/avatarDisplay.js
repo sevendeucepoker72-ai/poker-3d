@@ -69,27 +69,48 @@ export function initialsOf(name) {
   return (lead(words[0]) + (words.length > 1 ? lead(words[words.length - 1]) : '')).toUpperCase();
 }
 
+// The master API base (config.API_BASE) for absAvatarUrl(u). This module has
+// no imports (the tests load it in Node, where config.js's import.meta.env does
+// not exist), so utils/avatarService.js sets it once when it loads - every
+// avatar consumer in the app goes through avatarService.
+let avatarApiBase = '';
+
+/** Set the master API base absAvatarUrl(u) prefixes (avatarService does, once). */
+export function setAvatarApiBase(base) {
+  avatarApiBase = typeof base === 'string' ? base.trim().replace(/\/+$/, '') : '';
+}
+
 /**
  * An absolute image URL from the API's ROOT-RELATIVE avatar path (contract
- * 1.5): `base` is the master API base (config.API_BASE). Absolute http(s) /
+ * 1.5), with an explicit `base` (the master API base). Absolute http(s) /
  * data: URLs pass through unchanged; nothing -> null.
  */
-export function absAvatarUrl(u, base = '') {
+export function absAvatarUrlFrom(u, base) {
   if (!u || typeof u !== 'string') return null;
   if (/^(https?:|data:)/i.test(u)) return u;
-  return `${base}${u.startsWith('/') ? '' : '/'}${u}`;
+  return `${typeof base === 'string' ? base : ''}${u.startsWith('/') ? '' : '/'}${u}`;
+}
+
+/**
+ * Contract D-4 / avatars 1.5: `absAvatarUrl(u)` - the API's root-relative
+ * avatar path prefixed with the master API base (set by avatarService from
+ * config.API_BASE), so a one-argument call gives an absolute master-API URL.
+ */
+export function absAvatarUrl(u) {
+  return absAvatarUrlFrom(u, avatarApiBase);
 }
 
 /**
  * The cached avatar info for one `/avatars/display/:id` answer body:
  * `{ type, url (absolute), emoji, presetId, frameId, showAs, initials, fetchedAt }`.
  * An answer without an avatar object is the no-avatar default (initials).
+ * `base` = the master API base (omitted: the one setAvatarApiBase set).
  */
 export function avatarInfoFromDisplay(body, base, now = Date.now()) {
   const a = (body && (body.avatar || (body.data && body.data.avatar))) || {};
   const info = {
     type: typeof a.type === 'string' ? a.type : null,
-    url: absAvatarUrl(a.url, base),
+    url: typeof base === 'string' ? absAvatarUrlFrom(a.url, base) : absAvatarUrl(a.url),
     emoji: typeof a.emoji === 'string' && a.emoji ? a.emoji : null,
     presetId: typeof a.presetId === 'string' && a.presetId ? a.presetId : null,
     frameId: typeof a.frameId === 'string' && a.frameId ? a.frameId : null,
@@ -122,4 +143,54 @@ export function prunedAvatarCache(parsed, now, ttlMs) {
     out[key] = entry;
   }
   return out;
+}
+
+/**
+ * The in-memory avatar cache (master user id -> info), with change listeners.
+ * `fresh(key)` = an entry younger than `ttlMs` (what a lookup may skip a
+ * request for); `last(key)` = the last known entry however old (what a seat
+ * keeps drawing while its refresh is in flight, so a photo never drops back to
+ * initials when the hour is up); `expiresInMs(key)` = when a mounted avatar
+ * should ask again. `put` / `forget` tell every listener the key changed (a
+ * mounted avatar then re-reads it, or asks again after a forget).
+ */
+export function createAvatarMemo(ttlMs, clock = () => Date.now()) {
+  let entries = {};
+  const listeners = new Set();
+  const fetchedAt = (e) => (e && typeof e === 'object' ? Number(e.fetchedAt) : NaN);
+  const emit = (key) => {
+    for (const fn of [...listeners]) {
+      try { fn(key); } catch { /* one bad listener never stops the others */ }
+    }
+  };
+  return {
+    load(obj) { entries = obj && typeof obj === 'object' && !Array.isArray(obj) ? { ...obj } : {}; },
+    snapshot() { return entries; },
+    fresh(key) {
+      const e = key ? entries[key] : null;
+      const at = fetchedAt(e);
+      return Number.isFinite(at) && clock() - at < ttlMs ? e : null;
+    },
+    last(key) { return (key && entries[key]) || null; },
+    expiresInMs(key) {
+      const at = fetchedAt(key ? entries[key] : null);
+      return Number.isFinite(at) ? Math.max(0, at + ttlMs - clock()) : null;
+    },
+    put(key, info) {
+      if (!key) return;
+      entries[key] = info;
+      emit(key);
+    },
+    forget(key) {
+      if (!key || !entries[key]) return false;
+      delete entries[key];
+      emit(key);
+      return true;
+    },
+    subscribe(fn) {
+      if (typeof fn !== 'function') return () => {};
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+  };
 }

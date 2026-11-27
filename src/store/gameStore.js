@@ -12,6 +12,7 @@ import {
   TICKET_TAB_SIGN_OUT_EVENT, LOGOUT_MARKER_KEY, logoutMarkerValue,
   requestSignInCensus, censusFindsOtherAccount,
 } from '../services/crossTabSignOut';
+import { screenAfterSignInFor, lobbyOrNamePrompt } from '../utils/tableFlows';
 
 const AVATAR_STORAGE_KEY = 'poker_avatar';
 
@@ -370,6 +371,7 @@ function tearDownSession(set, get, skipRedirect, census = null) {
     oauthIdToken: null,
     oauthTokenExpiry: null,
     playerName: '',
+    needsUsername: false,
     chips: 50000, // placeholder on logout; real balance comes from server on next login (matches server DEFAULT_CHIPS)
     screen: 'login',
     // Pattern B fields — reset so logout doesn't leak roles/VIP into
@@ -435,23 +437,29 @@ let _keepTableScreenProbe = null;
 export function setKeepTableScreenProbe(fn) {
   _keepTableScreenProbe = typeof fn === 'function' ? fn : null;
 }
+// 2026-11-26 (ON-8 / ON-9, contract online C8.1) — the live-seat probe is
+// checked BEFORE needsUsername (utils/tableFlows.screenAfterSignInFor): a
+// sign-in while seated keeps the table; needsUsername stays in the store and
+// the choose-a-name prompt opens at his next lobby visit (setScreen ->
+// lobbyOrNamePrompt).
 function screenAfterSignIn(userData, current) {
-  if (userData.needsUsername) return 'chooseUsername';
-  if (current === 'table' && _keepTableScreenProbe) {
-    try { if (_keepTableScreenProbe()) return 'table'; } catch { /* the lobby, as before */ }
-  }
-  return 'lobby';
+  return screenAfterSignInFor(userData, current, _keepTableScreenProbe);
 }
 
 export const useGameStore = create((set, get) => ({
   // App state
   screen: 'login', // 'login' | 'lobby' | 'customizer' | 'table' | 'career'
-  setScreen: (screen) => set({ screen }),
+  // ON-8 / ON-9 (C8.1) — a move to the lobby while this account still needs
+  // a name opens the choose-a-name screen (the prompt waited while he played).
+  setScreen: (screen) => set({ screen: lobbyOrNamePrompt(screen, get()) }),
 
   // Auth state
   isLoggedIn: false,
   userId: null,
   authToken: null,
+  // The sign-in said this account has no valid name yet (loginResult
+  // userData.needsUsername); cleared when he picks one.
+  needsUsername: false,
 
   // 2026-07-06 P2 auth fix — set by the 'poker:session-expired' teardown
   // (main.jsx listener) so the login screen can show a clear "session ended"
