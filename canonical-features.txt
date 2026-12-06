@@ -1258,6 +1258,11 @@ The qualifier is free. Chips have no cash value. Prizes are seats to the live ch
 # that needs a poker-server change shows only when the server flags it
 # (lateRegClosesAtBubble, seedsHeldUntilEnd). Fair play also bans this site's
 # own lobby tools and another table's tools during the qualifier.
+# 2026-12-06 sweep: the late-entry close lines now follow lateRegCloseNotBefore /
+# lateRegCloseAtPlayersLeft first (1:00 PM floor, then the last seat place; see the
+# 2026-12-06 block at the end); lateRegClosesAtBubble only picks an OLDER server's lines.
+# Both tokens below stay: the money-bubble sentence is unchanged, and the 2:00 PM-only
+# line is still shown when the server sends no early close (or an older server).
 so the bubble is at {bubble} players
 They stay open until then, even if only a few players are left.
 own tools in the lobby or at another table
@@ -1714,3 +1719,6 @@ every player left wins a seat
 open until at least
 Late entry and re-entry stay open until at least {lateCloseFrom}.
 hand-for-hand ends until the bubble is reached again
+# 2026-12-06 review fix (C1): the detail window's late-entry sentence ends with the rules page's
+# exception (a field that never has more than N players stays open until 2:00 PM MT).
+players, they stay open until then.

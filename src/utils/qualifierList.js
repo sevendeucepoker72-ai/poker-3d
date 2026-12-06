@@ -807,6 +807,12 @@ export function qualifierLateCloseRule(q) {
  *   from 1:00 PM     " until 2:00 PM MT or 10 players left"
  *                    (" until 2:00 PM MT" while the server still has it open
  *                    with 10 or fewer left: a field that never had more)
+ * Review note (C2) - right at 1:00 PM a list read just BEFORE 1:00 PM can show
+ * " until 2:00 PM MT" for a field the server is about to close, until the next
+ * list (10 s poll; poker-server's list read applies a due close) or the close's
+ * own qualifierTournamentUpdate (lateRegOpen false) arrives. Kept on purpose:
+ * " ... or 10 players left" would read wrong for the whole hour on a field that
+ * never had more than 10, and the server refuses a late entry once closed.
  */
 export function qualifierLateWindowTail(q, now = Date.now()) {
   const rule = qualifierLateCloseRule(q);
@@ -824,7 +830,11 @@ export function qualifierLateWindowTail(q, now = Date.now()) {
  * the caller keeps "Late registration closes 2:00 PM MT."):
  * "Late entry and re-entry stay open until at least 1:00 PM MT. From then,
  * they close as soon as the field is down to 10 players, so every player left
- * wins a seat. They close at 2:00 PM MT at the latest."
+ * wins a seat. They close at 2:00 PM MT at the latest. If the field never has
+ * more than 10 players, they stay open until then."
+ * Review fix (C1) - the last sentence is the rules page's exception: poker-server
+ * closes early only for a field that PLAYED above the count (lateEntryPeakAlive >
+ * closeAtAlive), so a field that never had more stays open to the 2:00 PM clock.
  */
 export function qualifierLateCloseRuleText(q) {
   const rule = qualifierLateCloseRule(q);
@@ -833,7 +843,7 @@ export function qualifierLateCloseRuleText(q) {
   const until = rule.until != null ? formatDenverTime(rule.until) : '';
   let text = `Late entry and re-entry stay open until at least ${from}. From then, they close as soon as the field is down to ${rule.closeAt} players`;
   text += rule.allWin ? ', so every player left wins a seat.' : '.';
-  if (until) text += ` They close at ${until} at the latest.`;
+  if (until) text += ` They close at ${until} at the latest. If the field never has more than ${rule.closeAt} players, they stay open until then.`;
   return text;
 }
 

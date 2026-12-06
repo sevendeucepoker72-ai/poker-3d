@@ -179,14 +179,22 @@ test('players line: "11 left of 12 players" while it runs with a live count; "N 
   assert.deepEqual(L.qualifierPlayersLine(null), { left: false, count: '0', text: ' registered' });
 });
 
-test('detail window sentence: the 1:00 PM floor, the seat-place close and the 2:00 PM latest; null without the rule', () => {
+test('detail window sentence: the 1:00 PM floor, the seat-place close, the 2:00 PM latest and the never-above exception; null without the rule', () => {
+  // Review fix (C1): the rules page's "never has more than N" exception is in the sentence too
+  // (poker-server closes early only for a field that played above the count).
   assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw())),
-    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 10 players, so every player left wins a seat. They close at 2:00 PM MT at the latest.');
+    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 10 players, so every player left wins a seat. They close at 2:00 PM MT at the latest. If the field never has more than 10 players, they stay open until then.');
   assert.equal(L.qualifierLateCloseRuleText(norm(olderRaw())), null);
   assert.equal(L.qualifierLateCloseRuleText(norm(leagueRaw())), null);
   assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw({ lateRegCloseNotBefore: UNTIL }))), null);
   assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw({ lateRegCloseAtPlayersLeft: 11 }))),
-    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 11 players. They close at 2:00 PM MT at the latest.');
+    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 11 players. They close at 2:00 PM MT at the latest. If the field never has more than 11 players, they stay open until then.');
+  // No 2:00 PM time known: neither the latest time nor the exception that names it.
+  assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw({ lateRegUntil: null }))),
+    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 10 players, so every player left wins a seat.');
+  // The detail window says the same as the rules page's exception line.
+  assert.ok(lines(norm(newerRaw())).includes(NEW_SMALL));
+  assert.ok(ASCII.test(L.qualifierLateCloseRuleText(norm(newerRaw()))));
 });
 
 // ── The rules page ──────────────────────────────────────────────────────────
@@ -312,13 +320,19 @@ test('wiring: the lobby + detail window use the helpers; blue only; the no-show 
   assert.match(dash, /label: 'Players Left'/);
   const app = readSrc('App.jsx');
   assert.match(app, /\$\{league \? '' : ' at the latest'\} — enter again from Qualifiers/);
+  // Review fix (C3): the notice's time is on the Denver clock with "MT" (formatDenverTime), never
+  // the device's own zone (toLocaleTimeString without a timeZone).
+  assert.match(app, /Late registration is open until \$\{formatDenverTime\(until\.getTime\(\)\)\}\$\{league/);
+  assert.match(app, /^import \{ formatDenverTime \} from '\.\/utils\/qualifierList';$/m);
+  assert.equal(/Late registration is open until \$\{until\.toLocaleTimeString/.test(app), false);
+  assert.equal(L.formatDenverTime(Date.parse(UNTIL)), '2:00 PM MT');
 });
 
 test('canonical-features: the new tokens are locked', () => {
   for (const t of ['qualifier-players-left', 'qualifier-late-window', 'lateRegCloseNotBefore', 'lateRegCloseAtPlayersLeft',
     'players are left and all of them win seats', 'every player left wins a seat', 'open until at least',
     'Late entry and re-entry stay open until at least {lateCloseFrom}.',
-    'hand-for-hand ends until the bubble is reached again']) {
+    'hand-for-hand ends until the bubble is reached again', 'players, they stay open until then.']) {
     assert.ok(CANON.split(/\r?\n/).includes(t), t);
   }
   // The older tokens stay (their lines are still shown to an older server).

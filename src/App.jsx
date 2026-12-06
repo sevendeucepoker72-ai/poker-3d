@@ -92,6 +92,10 @@ import { useTournamentClockStore } from './store/tournamentClockStore';
 import { noteQualifierTournamentId, isHelpToolsOffRefusal } from './utils/qualifierHelpTools';
 // 2026-11-21 (owner: "Do not show the monthly qualifiers") - a notice never names one.
 import { monthlyQualifierHidden } from './utils/monthlyQualifiers';
+// 2026-12-06 review fix (C3) - the no-show notice writes the late-entry time on the
+// Denver clock ("2:00 PM MT"), as the qualifier card does. qualifierList is already
+// a static import of this entry (utils/tournamentFinish imports it): no new chunk.
+import { formatDenverTime } from './utils/qualifierList';
 import { noteMaintenanceMode, noteServerConnected } from './services/serverFlags';
 import { shouldApplyRemoteSignOut, noteIgnoredRemoteSignOut } from './services/crossTabSignOut';
 import { maybeOfferGuestCarryOver, resetGuestCarryOver } from './services/guestCarryOver';
@@ -1169,8 +1173,10 @@ function App() {
         // 2026-12-06 (owner: late entry closes from 1:00 PM at the last seat
         // place) - a qualifier's late entry can close before lateRegUntil, so
         // its time is "at the latest"; a league night closes only at its time.
+        // Review fix (C3) - the time on the Denver clock with "MT" (formatDenverTime,
+        // as the qualifier card writes it), never the device's own time zone.
         const late = !hiddenMonthly && d?.lateRegOpen && until && !Number.isNaN(until.getTime())
-          ? ` Late registration is open until ${until.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${league ? '' : ' at the latest'} — enter again from Qualifiers if a seat is free.`
+          ? ` Late registration is open until ${formatDenverTime(until.getTime())}${league ? '' : ' at the latest'} — enter again from Qualifiers if a seat is free.`
           : '';
         useProgressStore.getState().addNotification({ type: 'mission', title: league ? 'Online League started without you' : 'Qualifier started without you', message: `${name} started while you were offline, so your entry was released.${credit}${late}` });
         return;
