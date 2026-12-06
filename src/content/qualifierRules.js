@@ -52,6 +52,12 @@
 //                         last seat place (the line then says "the
 //                         seat-winning places", never that everyone left
 //                         wins a seat). Absent = the lines above, as before.
+//   lateRegDirector       2026-12-06 review fix C-D1: the director's
+//                         late-entry switch is in force (the item's
+//                         lateRegOverride 'open' | 'closed'). The page keeps
+//                         the STANDING rules then: lateRegUntilTime is
+//                         QUALIFIER_RULES_LATE_REG_UNTIL (never his effective
+//                         end) and the "do not move" sentence is left out.
 // A rule's `otherwise` may itself be a rule object (checked the same way).
 // So the week's seat package and bubble come from the qualifier itself, and a
 // rule that needs a server change shows only once that server says it does it.
@@ -87,6 +93,16 @@ export const QUALIFIER_RULES_SUBTITLE = 'Every Sunday at 11:00 AM MT on american
 // the server's lateRegCloseNotBefore / lateRegCloseAtPlayersLeft.
 /** The day these rules were last changed (YYYY-MM-DD, shown as "Updated Oct 23, 2026."). */
 export const QUALIFIER_RULES_UPDATED = '2026-12-06';
+
+/**
+ * The published latest close of late entry and re-entry for the Sunday 11:00 AM
+ * weekly, as the lines below write it ("Late entry still closes by 2:00 PM MT").
+ * Used for {lateRegUntilTime} ONLY while the director's late-entry switch is in
+ * force (review fix C-D1, qualifierRulesContext): the server's lateRegUntil is
+ * then his effective end, not the standing rule. Otherwise {lateRegUntilTime}
+ * is the server's own lateRegUntil.
+ */
+export const QUALIFIER_RULES_LATE_REG_UNTIL = '2:00 PM MT';
 
 export const QUALIFIER_RULES = [
   {
@@ -164,9 +180,16 @@ export const QUALIFIER_RULES = [
         },
       },
       {
-        needs: ['lateCloseFrom', 'lateRegUntilTime'],
-        text: 'If the start has to wait for players, level 1 and every break start later. The late entry times ({lateCloseFrom} and {lateRegUntilTime}) do not move.',
-        otherwise: 'If the start has to wait for players, level 1 and every break start later. Late entry still closes by 2:00 PM MT.',
+        // Review fix C-D1 (2026-12-06) - while the director's late-entry switch
+        // is in force he may have moved or held the late entry times, so the
+        // "do not move" sentence is left out then (the first sentence stays).
+        needs: ['lateRegDirector'],
+        text: 'If the start has to wait for players, level 1 and every break start later.',
+        otherwise: {
+          needs: ['lateCloseFrom', 'lateRegUntilTime'],
+          text: 'If the start has to wait for players, level 1 and every break start later. The late entry times ({lateCloseFrom} and {lateRegUntilTime}) do not move.',
+          otherwise: 'If the start has to wait for players, level 1 and every break start later. Late entry still closes by 2:00 PM MT.',
+        },
       },
       'Leave any other americanpubpoker.online table first. You cannot late-register or re-enter while you are seated somewhere else.',
       'If you are seated somewhere else at 11:00, your qualifier seat is dealt in without you until you leave that table and tap Go to my table.',
@@ -575,12 +598,25 @@ export function qualifierRulesContext(q) {
   const closeSent = typeof q.lateRegCloseRuleSent === 'boolean' ? q.lateRegCloseRuleSent
     : (q.lateRegCloseNotBefore !== undefined || q.lateRegCloseAtPlayersLeft !== undefined);
   if (!close && closeSent) ctx.lateCloseRule = true;
+  // Review fix C-D1 (2026-12-06, the late-entry switch) - while the director's
+  // switch is in force (lateRegOverride 'open' | 'closed'), the item's
+  // lateRegUntil is the EFFECTIVE end (his extension past 2:00 PM, or an earlier
+  // end he set), not the standing rule, and the automatic close is off while he
+  // holds it open. This page states the STANDING rules, so it never reads that
+  // end then: the latest close is the page's published
+  // QUALIFIER_RULES_LATE_REG_UNTIL, and the early close counts as the standing
+  // one (poker-server sends a close rule only when its notBefore is before the
+  // standing close). The card and the detail window say what is in force now
+  // ("Late entry reopened - open until 3:00 PM MT", "... closed by the
+  // tournament director."). lateRegDirector: the switch is in force.
+  const director = q.lateRegOverride === 'open' || q.lateRegOverride === 'closed';
+  if (close && director) ctx.lateRegDirector = true;
   if (close) {
     ctx.lateCloseRule = true;
-    const untilText = close.until != null ? formatDenverTime(close.until) : '';
+    const untilText = director ? QUALIFIER_RULES_LATE_REG_UNTIL : (close.until != null ? formatDenverTime(close.until) : '');
     if (untilText) ctx.lateRegUntilTime = untilText;
     const fromText = formatDenverTime(close.notBefore);
-    if (close.early && fromText && close.closeAt >= 2 && close.closeAt <= 100) {
+    if ((close.early || director) && fromText && close.closeAt >= 2 && close.closeAt <= 100) {
       ctx.lateCloseFrom = fromText;
       ctx.lateCloseAt = String(close.closeAt);
       if (close.allWin) ctx.lateCloseAllWin = true;

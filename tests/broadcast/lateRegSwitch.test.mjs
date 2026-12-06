@@ -342,6 +342,96 @@ test('older servers (no switch fields): every line word for word as before', () 
   assert.equal(merged.players, 13);
 });
 
+// ── Review fix C-D1: the Rules window keeps the STANDING rules under the switch ──
+
+/** The late-entry lines of the Rules window (Schedule + the hand-for-hand line). */
+function rulesLateLines(q) {
+  return R.qualifierRulesFor(q)
+    .filter((s) => s.heading === 'Schedule' || s.heading === 'Bubble and ties')
+    .flatMap((s) => s.rules)
+    .filter((l) => /late entry|they close|start has to wait|hand-for-hand\. Each table/i.test(l));
+}
+const STANDING = [
+  'Late entry and re-entry stay open until at least 1:00 PM MT. They close at 2:00 PM MT at the latest.',
+  'From 1:00 PM MT, they close as soon as the field is down to the seat-winning places (10 players). If the field is already down to 10 or fewer at 1:00 PM MT, they close then.',
+  'If the field never has more than 10 players, late entry and re-entry stay open until 2:00 PM MT.',
+];
+
+test('rules window (C-D1): automatic mode reads the server end, word for word as before', () => {
+  const lines = rulesLateLines(norm(switchRaw()));
+  for (const l of STANDING) assert.ok(lines.includes(l), l);
+  assert.ok(lines.includes('If the start has to wait for players, level 1 and every break start later. The late entry times (1:00 PM MT and 2:00 PM MT) do not move.'));
+  assert.equal(R.qualifierRulesContext(norm(switchRaw())).lateRegDirector, undefined);
+});
+
+test("rules window (C-D1): under the switch it states the STANDING rules, never the director's effective end", () => {
+  assert.equal(R.QUALIFIER_RULES_LATE_REG_UNTIL, '2:00 PM MT');
+  const cases = {
+    // Held open past 2:00 PM (the list item's lateRegUntil / signupClosesAt = 3:00 PM).
+    extended: switchRaw({ lateRegOverride: 'open', lateRegUntil: EXTENDED, signupClosesAt: EXTENDED }),
+    // Held open with no extension (the list item's end is 2:00 PM).
+    heldOpen: switchRaw({ lateRegOverride: 'open' }),
+    // An end before 1:00 PM through the direct API (the admin panel does not offer it).
+    earlyEnd: switchRaw({ lateRegOverride: 'open', lateRegUntil: '2026-12-06T19:30:00.000Z', signupClosesAt: '2026-12-06T19:30:00.000Z' }),
+    // Closed by the director.
+    closed: switchRaw({ lateRegOverride: 'closed', lateRegOpen: false, lateRegClosedReason: 'director', lateRegClosedAt: '2026-12-06T19:00:00.000Z' }),
+  };
+  for (const [name, raw] of Object.entries(cases)) {
+    for (const q of [norm(raw), raw]) {
+      const ctx = R.qualifierRulesContext(q);
+      assert.equal(ctx.lateRegDirector, true, name);
+      assert.equal(ctx.lateRegUntilTime, '2:00 PM MT', name);
+      const lines = rulesLateLines(q);
+      for (const l of STANDING) assert.ok(lines.includes(l), `${name}: ${l}`);
+      // The start-waits line keeps its first sentence only; the times may have been moved by him.
+      assert.ok(lines.includes('If the start has to wait for players, level 1 and every break start later.'), name);
+      for (const l of lines) {
+        assert.equal(/do not move|3:00 PM|12:30 PM|even if only a few players are left/.test(l), false, `${name}: ${l}`);
+        assert.ok(ASCII.test(l), l);
+      }
+    }
+  }
+  // The card still says what is in force now (the effective end).
+  assert.equal(L.qualifierLateReopenedText(norm(cases.extended), AT_1430), 'Late entry reopened - open until 3:00 PM MT');
+  // No close rule on the item (an older server, a league night): the switch adds nothing.
+  const older = olderRaw({ lateRegOverride: 'open', lateRegUntil: EXTENDED });
+  assert.equal(R.qualifierRulesContext(norm(older)).lateRegDirector, undefined);
+  assert.equal(R.qualifierRulesContext(norm(older)).lateRegUntilTime, undefined);
+});
+
+// ── Review fix C-D2 / X-XR-1: a 'signup_closed' refusal also goes on reopen ──
+
+test("closed refusal: 'registration_closed' and 'signup_closed' are remembered for their event; nothing else", () => {
+  assert.deepEqual([...L.QUALIFIER_CLOSED_REFUSAL_CODES], ['registration_closed', 'signup_closed']);
+  assert.deepEqual(L.qualifierClosedRefusal({ success: false, code: 'signup_closed', error: 'Signup window has closed', qualifierId: 'w-1206' }, 'Signup window has closed'),
+    { id: 'w-1206', text: 'Signup window has closed' });
+  assert.deepEqual(L.qualifierClosedRefusal({ success: false, code: 'registration_closed', qualifierId: 77 }, 'x'), { id: '77', text: 'x' });
+  for (const data of [{ code: 'signup_not_open', qualifierId: 'w-1206' }, { code: 'not_qualified', qualifierId: 'w-1206' },
+    { code: 'already_registered', qualifierId: 'w-1206' }, { code: 'signup_closed' }, { code: 'signup_closed', qualifierId: null },
+    { error: 'Registration failed' }, null, undefined, 'signup_closed']) {
+    assert.equal(L.qualifierClosedRefusal(data, 'text'), null, JSON.stringify(data));
+  }
+});
+
+test("closed refusal: a tap refused 'signup_closed' just after 2:00 PM goes when the director reopens past 2:00 PM", () => {
+  // QualifierLobby's dropClosedRefusalOnReopen, as written there (the listed item, the update's extras).
+  const drop = (shown, listed, next) => !!shown && !!listed && listed.qualifierId === shown.id && L.qualifierLateRegReopened(listed, next);
+  // 2:00:05 PM: the card (last list 1:59:58 PM) still offered Late Register; the server refused.
+  const refusal = { success: false, code: 'signup_closed', error: 'Signup window has closed', qualifierId: 'w-1206' };
+  const shown = L.qualifierClosedRefusal(refusal, refusal.error);
+  assert.ok(shown);
+  // The next list (asked at once after the refusal) says closed by the clock: the message stays.
+  const closedByTime = norm(switchRaw({ lateRegOpen: false, lateRegClosedAt: UNTIL, lateRegClosedReason: 'time', playersLeft: 9 }));
+  assert.equal(drop(shown, norm(switchRaw()), closedByTime), false);
+  // 2:15 PM: the director opens until 3:30 PM; the update frame says open: the message goes.
+  const extras = L.qualifierUpdateExtras({ qualifierId: 'w-1206', lateRegOpen: true, lateRegClosedAt: null, lateRegClosedReason: null, lateRegUntil: '2026-12-06T22:30:00.000Z', lateRegOverride: 'open' });
+  assert.equal(drop(shown, closedByTime, extras), true);
+  // ... and from the list alone too.
+  assert.equal(drop(shown, closedByTime, norm(switchRaw({ lateRegOverride: 'open', lateRegUntil: '2026-12-06T22:30:00.000Z' }))), true);
+  // Another event reopening never drops it.
+  assert.equal(drop(shown, { ...closedByTime, qualifierId: 'other' }, extras), false);
+});
+
 // ── Static guards (JSX wiring, no red, the manifest) ────────────────────────
 
 test('wiring: the Play tab line, the detail window order, the refusal that goes on reopen; blue only', () => {
@@ -351,8 +441,11 @@ test('wiring: the Play tab line, the detail window order, the refusal that goes 
   assert.ok(lobby.indexOf('{lateReopened ? (') < lobby.indexOf(') : lateTail ? ('), 'the reopened line comes before the 1 PM tail');
   // The update merge spreads the extras LAST (a reopen overrides the listed close).
   assert.match(lobby, /: \(typeof data\.players === 'number' \? data\.players : q\.players\),\n\s*\.\.\.extras,\n\s*\}\)\)\);/);
-  // A 'registration_closed' refusal is remembered and dropped on that event's reopen (update + list).
-  assert.match(lobby, /closedRefusalRef\.current = data\?\.code === 'registration_closed' && data\?\.qualifierId != null/);
+  // A 'registration_closed' or 'signup_closed' refusal (qualifierClosedRefusal, review fix C-D2 /
+  // X-XR-1) is remembered and dropped on that event's reopen (update + list).
+  assert.match(lobby, /closedRefusalRef\.current = qualifierClosedRefusal\(data, failText\);/);
+  assert.equal(/data\?\.code === 'registration_closed'/.test(lobby), false, 'one rule for the closed refusals');
+  assert.match(lobby, /const shown = closedRefusalRef\.current;\n\s*if \(!shown \|\| shown\.id !== id\) return;\n\s*if \(!qualifierLateRegReopened\(listRef\.current\.find\(\(x\) => x\.qualifierId === id\), next\)\) return;/);
   assert.match(lobby, /const extras = qualifierUpdateExtras\(data\);\n\s*dropClosedRefusalOnReopen\(id, extras\);/);
   assert.match(lobby, /if \(closedRefusalRef\.current\) dropClosedRefusalOnReopen\(closedRefusalRef\.current\.id, next\.find/);
   assert.match(lobby, /setRegMsg\(\(m\) => \(m === shown\.text \? null : m\)\);/);
@@ -366,7 +459,7 @@ test('wiring: the Play tab line, the detail window order, the refusal that goes 
 test('canonical-features: the switch tokens are locked; the retired seat wording is replaced', () => {
   const lines = CANON.split(/\r?\n/);
   for (const t of ['lateRegOverride', 'qualifier-late-reopened', 'Late entry reopened - open until', 'closed by the tournament director',
-    'all in the seat-winning places', 'the field is down to the seat-winning places', 'Down to the seat-winning places']) {
+    'all in the seat-winning places', 'the field is down to the seat-winning places', 'Down to the seat-winning places', 'signup_closed']) {
     assert.ok(lines.includes(t), t);
   }
   for (const t of ['players are left and all of them win seats', 'every player left wins a seat']) assert.equal(lines.includes(t), false, t);

@@ -947,6 +947,27 @@ export function qualifierLateRegReopened(prev, next) {
 }
 
 /**
+ * The qualifierRegistrationResult refusal codes that mean "this event is closed
+ * to an entry right now", so the lobby remembers the refusal and drops it once
+ * THAT event reopens (qualifierLateRegReopened): 'registration_closed' (the
+ * early close at the seat-winning places, the director's close, ...) and
+ * 'signup_closed' ("Signup window has closed": poker-server's answer to a tap
+ * after the late window's EFFECTIVE end, 2:00 PM MT or the director's
+ * extension). Review fix C-D2 / X-XR-1 (2026-12-06): only 'registration_closed'
+ * was remembered, so a tap refused just after 2:00 PM left "Signup window has
+ * closed" on screen through a director's reopen past 2:00 PM, the case the
+ * extension exists for.
+ */
+export const QUALIFIER_CLOSED_REFUSAL_CODES = Object.freeze(['registration_closed', 'signup_closed']);
+
+/** A refusal to remember as { id, text } (see QUALIFIER_CLOSED_REFUSAL_CODES), or null. Never throws. */
+export function qualifierClosedRefusal(data, text) {
+  if (!data || typeof data !== 'object' || data.qualifierId == null) return null;
+  if (!QUALIFIER_CLOSED_REFUSAL_CODES.includes(data.code)) return null;
+  return { id: String(data.qualifierId), text };
+}
+
+/**
  * The home card's status line: { state, text }.
  *   scheduled  "Sign-up opens 8:00 AM MT"
  *   open       "Sign-up open · starts 11:00 AM MT"

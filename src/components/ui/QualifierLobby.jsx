@@ -28,6 +28,8 @@ import {
   // 2026-12-06 (owner: "Also need a switch to open registration without restarting
   // the server") — late entry held open / reopened by the director's switch.
   qualifierLateReopenedText, qualifierLateRegReopened,
+  // Review fix C-D2 / X-XR-1 — which refusals go when that event reopens.
+  qualifierClosedRefusal,
 } from '../../utils/qualifierList';
 // 2026-11-21 (owner: the Online League) — every list request asks for league
 // nights too (QUALIFIER_LIST_REQUEST); a league night is free (no credit words),
@@ -223,7 +225,8 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
   const [regMsg, setRegMsg] = useState(null);
   // 2026-12-06 (owner: "Also need a switch to open registration without
   // restarting the server") — the "late entry is closed" refusal shown in regMsg
-  // ({ id, text }, code 'registration_closed'): dropped once THAT event reopens
+  // ({ id, text }, code 'registration_closed', or 'signup_closed' after the late
+  // window's end: qualifierClosedRefusal): dropped once THAT event reopens
   // (lateRegOpen false -> true), so no closed message outlives the reopen.
   const closedRefusalRef = useRef(null);
   // 2026-10-23 (owner) — the Weekly Qualifier Rules window (the card's "Rules"
@@ -485,8 +488,9 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
       if (reportPlayRefusal(data)) { setRegMsg(null); return; }
       const failText = data?.error || data?.message || 'Registration failed — please try again.';
       // 2026-12-06 — remember a "late entry is closed" refusal: it goes if that event reopens.
-      closedRefusalRef.current = data?.code === 'registration_closed' && data?.qualifierId != null
-        ? { id: String(data.qualifierId), text: failText } : null;
+      // Review fix C-D2 / X-XR-1: 'signup_closed' too (a tap just after 2:00 PM, then the
+      // director reopens past 2:00 PM).
+      closedRefusalRef.current = qualifierClosedRefusal(data, failText);
       setRegMsg(failText);
     };
 
