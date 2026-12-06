@@ -1700,3 +1700,17 @@ profileNameUpdated
 adminSetDisplayName
 admin-rename-form
 Rename is not available yet
+# 2026-12-06 (owner: "Late entry shouldn't close until atleast 1pm and after that when it reach 10 players"):
+# the client reads poker-server's lateRegCloseNotBefore / lateRegCloseAtPlayersLeft / playersLeft. The card
+# says "late entry open until at least 1:00 PM MT", then "... until 2:00 PM MT or 10 players left"; a running
+# card shows "11 left of 12 players"; the late-closed note says every player left wins a seat; the rules page
+# has the 1:00 PM floor, the seat-place close and hand-for-hand from 1:00 PM. An older server: as before.
+qualifier-players-left
+qualifier-late-window
+lateRegCloseNotBefore
+lateRegCloseAtPlayersLeft
+players are left and all of them win seats
+every player left wins a seat
+open until at least
+Late entry and re-entry stay open until at least {lateCloseFrom}.
+hand-for-hand ends until the bubble is reached again

@@ -22,6 +22,9 @@ import {
   QUALIFICATIONS_RECHECK_MS, qualificationsMountPlan, qualifierRegistrationsDropped,
   qualifierTablesHeld, qualifierBeOnlineText, qualifierTablesOpenText, qualifierTablesOpenStatusText,
   qualifierBreaksText, qualifierUpdateExtras, qualifierLateRegClosedText,
+  // 2026-12-06 (owner: late entry open until at least 1:00 PM, then closes at the
+  // last seat place) — the running card's players-left line and late-entry window.
+  qualifierPlayersLine, qualifierLateWindowTail,
 } from '../../utils/qualifierList';
 // 2026-11-21 (owner: the Online League) — every list request asks for league
 // nights too (QUALIFIER_LIST_REQUEST); a league night is free (no credit words),
@@ -974,6 +977,8 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
       reentries: free ? leagueReentriesLeft(q) : qualifierReentriesAvailable(q, credits), qualified: qualifierIsQualified(q, qs),
     }) : null;
     const held = qualifierTablesHeld(q, now);
+    // 2026-12-06 — while it runs: "11 left of 12 players" (server playersLeft), else "N registered".
+    const playersLine = qualifierPlayersLine(q, now);
     const eyebrow = held ? 'Tables are open' : (league
       ? (live ? 'Online League live now' : (state === 'finished' ? 'Latest Online League game' : 'Next Online League game'))
       : (live ? 'Qualifier live now' : (state === 'finished' ? 'Latest qualifier' : 'Next online qualifier')));
@@ -1013,7 +1018,7 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
           )}
           {league && leagueInfo(q)}
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 4, fontSize: '0.76rem', color: '#9fb4d8' }}>
-            <span>👥 <strong style={{ color: '#fff' }}>{q.players}{q.maxPlayers ? `/${q.maxPlayers}` : ''}</strong> registered</span>
+            <span className={playersLine.left ? 'qualifier-players-left' : undefined}>👥 <strong style={{ color: '#fff' }}>{playersLine.count}</strong>{playersLine.text}</span>
             {youText && <span className="home-qualifier-you" style={{ color: '#cfe0ff', fontWeight: 600 }}>{youText}</span>}
           </div>
           {listsRow(q)}
@@ -1084,6 +1089,10 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
         const seatsLine = league ? null : seatsForTopText(q.seatsForTop, q.seatPackage);
         const held = qualifierTablesHeld(q, now);
         const breaksLine = qualifierBreaksText(q.structure);
+        // 2026-12-06 — "11 left of 12 players" while it runs; the late-entry window under the
+        // newer server's early close ("open until at least 1:00 PM MT", then "... or 10 players left").
+        const playersLine = qualifierPlayersLine(q, now);
+        const lateTail = state === 'late' && !held ? qualifierLateWindowTail(q, now) : null;
         return (
           <div key={q.qualifierId} className="qualifier-card" onClick={() => setOpenDashboard(q.qualifierId)} style={{
             background: 'linear-gradient(135deg, rgba(10,10,20,0.95), rgba(20,30,70,0.7))',
@@ -1117,7 +1126,7 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
 
             {/* Stats row — server numbers only */}
             <div style={{ display: 'flex', gap: 12, marginBottom: 12, fontSize: '0.76rem', color: '#9fb4d8', flexWrap: 'wrap' }}>
-              <span>👥 <strong style={{ color: '#fff' }}>{q.players}{q.maxPlayers ? `/${q.maxPlayers}` : ''}</strong> registered</span>
+              <span className={playersLine.left ? 'qualifier-players-left' : undefined}>👥 <strong style={{ color: '#fff' }}>{playersLine.count}</strong>{playersLine.text}</span>
               {q.structure?.startingStack && <span>🎰 Stack: <strong style={{ color: '#fff' }}>{q.structure.startingStack.toLocaleString()}</strong></span>}
               {breaksLine && <span className="qualifier-breaks-line">☕ {breaksLine}</span>}
               {seatsLine && <span style={{ color: '#ffd24a' }}>🎟 {seatsLine}</span>}
@@ -1130,7 +1139,9 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
               {held && (
                 <span className="qualifier-hold-status" style={{ color: '#ffd24a' }}>⏱ {qualifierTablesOpenStatusText(q)}</span>
               )}
-              {state === 'late' && !held && q.lateRegUntil != null && (
+              {lateTail ? (
+                <span className="qualifier-late-window" style={{ color: '#6abaff' }}>⏱ Late registration{lateTail}</span>
+              ) : state === 'late' && !held && q.lateRegUntil != null && (
                 <span style={{ color: '#6abaff' }}>⏱ Late registration until {formatDenverTime(q.lateRegUntil)}</span>
               )}
             </div>

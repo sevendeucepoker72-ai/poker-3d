@@ -1166,8 +1166,11 @@ function App() {
         const hiddenMonthly = monthlyQualifierHidden(d);
         const name = hiddenMonthly ? 'A qualifier you registered for' : (d?.qualifierName || (league ? 'The Online League game' : 'The qualifier'));
         const until = d?.lateRegUntil ? new Date(d.lateRegUntil) : null;
+        // 2026-12-06 (owner: late entry closes from 1:00 PM at the last seat
+        // place) - a qualifier's late entry can close before lateRegUntil, so
+        // its time is "at the latest"; a league night closes only at its time.
         const late = !hiddenMonthly && d?.lateRegOpen && until && !Number.isNaN(until.getTime())
-          ? ` Late registration is open until ${until.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} — enter again from Qualifiers if a seat is free.`
+          ? ` Late registration is open until ${until.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${league ? '' : ' at the latest'} — enter again from Qualifiers if a seat is free.`
           : '';
         useProgressStore.getState().addNotification({ type: 'mission', title: league ? 'Online League started without you' : 'Qualifier started without you', message: `${name} started while you were offline, so your entry was released.${credit}${late}` });
         return;

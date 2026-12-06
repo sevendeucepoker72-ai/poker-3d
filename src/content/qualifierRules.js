@@ -37,6 +37,20 @@
 //   minTablePlayers       poker-server holds a table under this many players
 //                         while 2+ tables play (owner 2026-11-25 FIX 1; the
 //                         item's minTablePlayers, 4; absent = no such line)
+//   lateCloseFrom, lateCloseAt, lateRegUntilTime, lateCloseAllWin, lateCloseRule
+//                         owner 2026-12-06 ("Late entry shouldn't close until
+//                         atleast 1pm and after that when it reach 10
+//                         players"): poker-server sends the item's
+//                         lateRegCloseNotBefore + lateRegCloseAtPlayersLeft.
+//                         lateCloseRule = it sends them (null = no early
+//                         close for this event); lateCloseFrom = the
+//                         not-before time ("1:00 PM MT", only while it is
+//                         before lateRegUntil, else the 2:00 PM clock alone
+//                         closes it); lateCloseAt = the players-left count
+//                         ("10"); lateRegUntilTime = lateRegUntil ("2:00 PM
+//                         MT"); lateCloseAllWin = that count is not above the
+//                         last seat place. Absent = the lines above, as before.
+// A rule's `otherwise` may itself be a rule object (checked the same way).
 // So the week's seat package and bubble come from the qualifier itself, and a
 // rule that needs a server change shows only once that server says it does it.
 // Never write a rule here that the code does not do.
@@ -48,6 +62,9 @@
 // original line comes back.
 
 import { MONTHLY_QUALIFIERS_SHOWN } from '../utils/monthlyQualifiers.js';
+// 2026-12-06 - the late-entry close times are read from the qualifier itself and
+// written on the Denver clock the way the qualifier card writes them.
+import { formatDenverTime, qualifierLateCloseRule } from '../utils/qualifierList.js';
 // 2026-11-21 (owner: the Online League) - the league's own rules (a separate
 // data module, the same shape); the same window shows them for a league night.
 import {
@@ -63,8 +80,11 @@ export const QUALIFIER_RULES_SUBTITLE = 'Every Sunday at 11:00 AM MT on american
 // 2026-11-21 (owner: "Do not show the monthly qualifiers"): the monthly lines hidden.
 // 2026-11-26 (owner orders 2026-11-25): the 30-hand sit-out limit (FIX 2) and
 // the 4-player short-table hold (FIX 1), each shown only with its server flag.
+// 2026-12-06 (owner): late entry stays open until at least 1:00 PM MT, then
+// closes at the last seat place; hand-for-hand from 1:00 PM. Shown only with
+// the server's lateRegCloseNotBefore / lateRegCloseAtPlayersLeft.
 /** The day these rules were last changed (YYYY-MM-DD, shown as "Updated Oct 23, 2026."). */
-export const QUALIFIER_RULES_UPDATED = '2026-11-26';
+export const QUALIFIER_RULES_UPDATED = '2026-12-06';
 
 export const QUALIFIER_RULES = [
   {
@@ -100,16 +120,48 @@ export const QUALIFIER_RULES = [
       'The tables open at 10:50 AM MT, or as soon after that as two registered players are online. If you are online, you are seated and taken to your table. If you come online later, you are seated when you arrive. No cards are dealt yet.',
       'Cards are dealt and level 1 starts at exactly 11:00 AM MT.',
       'After the start you can still join by late entry. A late entry gets 50,000 chips and a seat right away, and uses one credit.',
+      // 2026-12-06 (owner: "Late entry shouldn't close until atleast 1pm and
+      // after that when it reach 10 players") - a server that sends the close
+      // rule (lateCloseFrom = the start + 2 hours, lateCloseAt = the last seat
+      // place). The 2026-10-24 seat-bubble lines stay for an older server.
       {
-        needs: ['lateRegClosesAtBubble'],
-        text: 'Late entry and re-entry close at 2:00 PM MT, or as soon as the seat bubble is reached, whichever comes first.',
-        otherwise: 'Late entry and re-entry close at 2:00 PM MT. They stay open until then, even if only a few players are left.',
+        needs: ['lateCloseFrom', 'lateCloseAt', 'lateRegUntilTime'],
+        text: 'Late entry and re-entry stay open until at least {lateCloseFrom}. They close at {lateRegUntilTime} at the latest.',
+        otherwise: {
+          needs: ['lateCloseRule'],
+          text: 'Late entry and re-entry close at 2:00 PM MT. They stay open until then, even if only a few players are left.',
+          otherwise: {
+            needs: ['lateRegClosesAtBubble'],
+            text: 'Late entry and re-entry close at 2:00 PM MT, or as soon as the seat bubble is reached, whichever comes first.',
+            otherwise: 'Late entry and re-entry close at 2:00 PM MT. They stay open until then, even if only a few players are left.',
+          },
+        },
       },
       {
-        needs: ['lateRegClosesAtBubble', 'bubble'],
-        text: 'For this qualifier, the seat bubble is reached when {bubble} players are left.',
+        needs: ['lateCloseFrom', 'lateCloseAt', 'lateCloseAllWin'],
+        text: 'From {lateCloseFrom}, they close as soon as the field is down to {lateCloseAt} players, so every player left wins a seat. If the field is already down to {lateCloseAt} or fewer at {lateCloseFrom}, they close then.',
+        otherwise: {
+          needs: ['lateCloseFrom', 'lateCloseAt'],
+          text: 'From {lateCloseFrom}, they close as soon as the field is down to {lateCloseAt} players. If the field is already down to {lateCloseAt} or fewer at {lateCloseFrom}, they close then.',
+        },
       },
-      'If the start has to wait for players, level 1 and every break start later. Late entry still closes by 2:00 PM MT.',
+      {
+        needs: ['lateCloseFrom', 'lateCloseAt', 'lateRegUntilTime'],
+        text: 'If the field never has more than {lateCloseAt} players, late entry and re-entry stay open until {lateRegUntilTime}.',
+      },
+      {
+        // An older server: the seat bubble closes late entry (shown only with its flag).
+        needs: ['lateCloseRule'],
+        otherwise: {
+          needs: ['lateRegClosesAtBubble', 'bubble'],
+          text: 'For this qualifier, the seat bubble is reached when {bubble} players are left.',
+        },
+      },
+      {
+        needs: ['lateCloseFrom', 'lateRegUntilTime'],
+        text: 'If the start has to wait for players, level 1 and every break start later. The late entry times ({lateCloseFrom} and {lateRegUntilTime}) do not move.',
+        otherwise: 'If the start has to wait for players, level 1 and every break start later. Late entry still closes by 2:00 PM MT.',
+      },
       'Leave any other americanpubpoker.online table first. You cannot late-register or re-enter while you are seated somewhere else.',
       'If you are seated somewhere else at 11:00, your qualifier seat is dealt in without you until you leave that table and tap Go to my table.',
     ],
@@ -215,17 +267,35 @@ export const QUALIFIER_RULES = [
         needs: ['top'],
         text: 'For this qualifier, seats go to the top {top}, so the bubble is at {bubble} players.',
       },
+      // 2026-12-06 (owner) - with the 1:00 PM close, hand-for-hand starts at the
+      // bubble from {lateCloseFrom} (the next bust closes late entry, so that
+      // place is final), or once late entry has closed. An older server: as before.
       {
-        needs: ['lateRegClosesAtBubble'],
-        text: 'Once late entry has closed, when the seat bubble is reached and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.',
-        otherwise: 'After late entry closes at 2:00 PM MT, when the field is at the seat bubble and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.',
+        needs: ['lateCloseFrom'],
+        text: 'From {lateCloseFrom}, or once late entry has closed, when the seat bubble is reached and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.',
+        otherwise: {
+          needs: ['lateCloseRule'],
+          text: 'After late entry closes at 2:00 PM MT, when the field is at the seat bubble and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.',
+          otherwise: {
+            needs: ['lateRegClosesAtBubble'],
+            text: 'Once late entry has closed, when the seat bubble is reached and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.',
+            otherwise: 'After late entry closes at 2:00 PM MT, when the field is at the seat bubble and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.',
+          },
+        },
       },
       {
-        needs: ['lateRegClosesAtBubble'],
-        otherwise: 'There is no hand-for-hand if fewer players than the bubble are left at 2:00 PM MT, or if two players bust in the same hand and the count skips past the bubble.',
+        needs: ['lateCloseFrom'],
+        otherwise: {
+          needs: ['lateRegClosesAtBubble'],
+          otherwise: 'There is no hand-for-hand if fewer players than the bubble are left at 2:00 PM MT, or if two players bust in the same hand and the count skips past the bubble.',
+        },
       },
       'Hand-for-hand is used only when the bubble is 10 or more players. With 9 or fewer, everyone is moved to one table.',
       'Hand-for-hand ends when the bubble player busts or only one table is left. If a table stalls for too long, the game stops waiting and normal play resumes for the rest of the qualifier. The blind clock keeps running during hand-for-hand.',
+      {
+        needs: ['lateCloseFrom'],
+        text: 'If a late entry or re-entry brings the field back above the bubble, hand-for-hand ends until the bubble is reached again.',
+      },
       'If you bust during a hand-for-hand round, your place is shown after every table has finished that hand.',
       'If two or more players bust in the same hand at one table, the player who started that hand with more chips finishes higher.',
       'During hand-for-hand, players who bust in the same round at different tables are ranked the same way, by their chips at the start of that hand.',
@@ -489,6 +559,27 @@ export function qualifierRulesContext(q) {
   const minTable = q.minTablePlayers === null || q.minTablePlayers === undefined || typeof q.minTablePlayers === 'boolean'
     ? NaN : Number(q.minTablePlayers);
   if (Number.isInteger(minTable) && minTable >= 2 && minTable <= 9) ctx.minTablePlayers = String(minTable);
+  // 2026-12-06 (owner: "Late entry shouldn't close until atleast 1pm and after
+  // that when it reach 10 players") - the server's late-entry close: not before
+  // lateRegCloseNotBefore, then at lateRegCloseAtPlayersLeft players left;
+  // lateRegUntil at the latest. Absent = the older lines.
+  const close = qualifierLateCloseRule(q);
+  // The newer server sends both keys on every item; null there = no early close
+  // for this event (the 2:00 PM clock only, never the older seat-bubble close).
+  const closeSent = typeof q.lateRegCloseRuleSent === 'boolean' ? q.lateRegCloseRuleSent
+    : (q.lateRegCloseNotBefore !== undefined || q.lateRegCloseAtPlayersLeft !== undefined);
+  if (!close && closeSent) ctx.lateCloseRule = true;
+  if (close) {
+    ctx.lateCloseRule = true;
+    const untilText = close.until != null ? formatDenverTime(close.until) : '';
+    if (untilText) ctx.lateRegUntilTime = untilText;
+    const fromText = formatDenverTime(close.notBefore);
+    if (close.early && fromText && close.closeAt >= 2 && close.closeAt <= 100) {
+      ctx.lateCloseFrom = fromText;
+      ctx.lateCloseAt = String(close.closeAt);
+      if (close.allWin) ctx.lateCloseAllWin = true;
+    }
+  }
   return ctx;
 }
 
@@ -502,13 +593,18 @@ function fill(text, ctx) {
   return missing ? null : out;
 }
 
-/** One rule entry -> its words for this context, or null (not shown). */
-export function resolveRule(rule, ctx = {}) {
+/**
+ * One rule entry -> its words for this context, or null (not shown).
+ * 2026-12-06 - `otherwise` (or `text`) may itself be a rule object, resolved
+ * the same way (a few levels at most).
+ */
+export function resolveRule(rule, ctx = {}, depth = 0) {
   if (typeof rule === 'string') return fill(rule, ctx);
-  if (!rule || typeof rule !== 'object') return null;
+  if (!rule || typeof rule !== 'object' || depth > 6) return null;
   const needs = Array.isArray(rule.needs) ? rule.needs : [];
   const met = needs.every((k) => !!ctx[k]);
   const chosen = met ? rule.text : rule.otherwise;
+  if (chosen && typeof chosen === 'object') return resolveRule(chosen, ctx, depth + 1);
   return typeof chosen === 'string' && chosen ? fill(chosen, ctx) : null;
 }
 

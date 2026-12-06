@@ -322,8 +322,9 @@ test('list item: sitOutLimitHands / minTablePlayers pass through normalizeQualif
 });
 
 test('weekly rules: the two new lines only with their flags, in place, plain ASCII; dates bumped', () => {
-  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-11-26');
-  assert.equal(R.rulesUpdatedLine(), 'Updated Nov 26, 2026.');
+  // 2026-12-06 (owner) - bumped again by the late-entry close rule (tests/broadcast/lateEntryClose.test.mjs).
+  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-06');
+  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 6, 2026.');
   const plain = R.qualifierRulesFor(L.normalizeQualifierItem(weeklyRaw()));
   const plainLines = plain.flatMap((s) => s.rules);
   assert.equal(plainLines.includes(WEEKLY_SITOUT), false, 'no limit line from a server that does not enforce it');

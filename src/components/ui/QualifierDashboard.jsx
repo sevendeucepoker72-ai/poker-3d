@@ -2,6 +2,9 @@ import { useState, useEffect, useRef } from 'react';
 import { useBackButtonClose } from '../../hooks/useBackButtonClose';
 import { notify } from '../../hooks/usePushNotifications';
 import { qualifierSignupState, seatsForTopText, ordinal, formatDenverWhen, qualifierBreaksText, qualifierLateRegClosedText } from '../../utils/qualifierList';
+// 2026-12-06 (owner: late entry open until at least 1:00 PM, then closes at the
+// last seat place) — the newer server's late-entry sentence and players left.
+import { qualifierLateCloseRuleText, qualifierPlayersLine } from '../../utils/qualifierList';
 // 2026-11-21 (owner: the Online League) — a league night's own paragraph and
 // finished line (points, never seats), no credit / Seats lines.
 import { isLeagueItem, qualifierEntryIsFree, qualifierItemResultText, onlineLeagueAboutText } from '../../utils/qualifierList';
@@ -91,8 +94,11 @@ export default function QualifierDashboard({ qualifier, now: nowProp, isRegister
   if (hasRules) tabs.push({ key: 'rules', label: 'Rules' });
 
   const startCountdown = !isRunning && !isFinished ? formatCountdown(q.scheduledAt, now) : '';
+  // 2026-12-06 — while it runs and the server sends its live count: "11 of 12" players left.
+  const playersLine = qualifierPlayersLine(q, now);
   const stats = [
     { label: 'Registered', value: `${q.players}${q.maxPlayers ? `/${q.maxPlayers}` : ''}` },
+    playersLine.left ? { label: 'Players Left', value: q.players >= Number(playersLine.count) ? `${playersLine.count} of ${q.players}` : playersLine.count } : null,
     q.structure?.startingStack ? { label: 'Starting Stack', value: q.structure.startingStack.toLocaleString() } : null,
     levels[0] ? { label: 'Blinds Start', value: `${levels[0].sb}/${levels[0].bb}` } : null,
     levels.length ? { label: 'Levels', value: `${levels.length}${levels[0]?.minutes ? ` (${levels[0].minutes} min)` : ''}` } : null,
@@ -106,7 +112,10 @@ export default function QualifierDashboard({ qualifier, now: nowProp, isRegister
   // 2026-10-24 review fix-up — closed at the seat bubble (a newer server): say so, as the
   // card does, instead of the 2:00 PM time that no longer applies.
   const lateClosedText = state === 'running' ? qualifierLateRegClosedText(q) : null;
+  // 2026-12-06 — a newer server: open until at least 1:00 PM, then closes at the last seat place.
+  const lateRuleText = qualifierLateCloseRuleText(q);
   if (lateClosedText) windowLines.push(lateClosedText);
+  else if (lateRuleText) windowLines.push(lateRuleText);
   else if (q.lateRegUntil != null) windowLines.push(`Late registration closes ${formatWhen(q.lateRegUntil)}.`);
   // 2026-10-23 (owner: "take breaks") — a newer server sends structure.breaks.
   const breaksText = qualifierBreaksText(q.structure);

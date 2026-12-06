@@ -287,6 +287,21 @@ export function normalizeQualifierItem(raw) {
     lateRegOpen: typeof raw.lateRegOpen === 'boolean' ? raw.lateRegOpen : null,
     lateRegClosedAt: ms(raw.lateRegClosedAt),
     lateRegClosedReason: lateRegReasonOf(raw.lateRegClosedReason),
+    // 2026-12-06 (owner: "Late entry shouldn't close until atleast 1pm and after
+    // that when it reach 10 players") - additive, from a newer poker-server, on
+    // every event that closes late entry early (weekly / monthly qualifiers; null
+    // on an Online League night): the earliest moment it may close early
+    // (lateRegCloseNotBefore = the scheduled start + 2 hours: 1:00 PM MT for an
+    // 11:00 AM start) and the players-left count that closes it from then
+    // (lateRegCloseAtPlayersLeft = the last seat place: 10 for the Sunday
+    // package), plus the live players-left count while the event runs
+    // (playersLeft). Absent (an older server) = null: every line reads as before.
+    lateRegCloseNotBefore: ms(raw.lateRegCloseNotBefore),
+    lateRegCloseAtPlayersLeft: posInt(raw.lateRegCloseAtPlayersLeft),
+    // The newer server sends the two keys on EVERY item (null = this event has
+    // no early close: the 2:00 PM clock only, whatever lateRegClosesAtBubble says).
+    lateRegCloseRuleSent: raw.lateRegCloseNotBefore !== undefined || raw.lateRegCloseAtPlayersLeft !== undefined,
+    playersLeft: nonNegInt(raw.playersLeft),
     // 2026-11-21 (owner: the Online League) — additive, from a newer poker-server:
     // kind ('league' for an Online League night, else 'qualifier'; from the type
     // when not sent), requiresCredit (false = free entry; null = not sent), the
@@ -676,6 +691,12 @@ export function qualifierUpdateExtras(data) {
   if (typeof data.lateRegOpen === 'boolean') out.lateRegOpen = data.lateRegOpen;
   if (data.lateRegClosedAt !== undefined) out.lateRegClosedAt = ms(data.lateRegClosedAt);
   if (data.lateRegClosedReason !== undefined) out.lateRegClosedReason = lateRegReasonOf(data.lateRegClosedReason);
+  // 2026-12-06 — the late-entry close rule (not before 1:00 PM, then at N
+  // players left) and the live players-left count, ONLY when the frame carries
+  // them (an older server's update has none: the listed values stay).
+  if (data.lateRegCloseNotBefore !== undefined) out.lateRegCloseNotBefore = ms(data.lateRegCloseNotBefore);
+  if (data.lateRegCloseAtPlayersLeft !== undefined) out.lateRegCloseAtPlayersLeft = posInt(data.lateRegCloseAtPlayersLeft);
+  if (data.playersLeft !== undefined) out.playersLeft = nonNegInt(data.playersLeft);
   if (data.dealsAt === null) out.dealsAt = null;
   else if (data.dealsAt !== undefined) {
     const v = ms(data.dealsAt);
@@ -742,13 +763,107 @@ export function featuredQualifier(list, now = Date.now()) {
   return dated.length ? dated[dated.length - 1] : byStart[0];
 }
 
+// ── Late entry: not before 1:00 PM, then at N players left (2026-12-06) ─────
+// Owner rule 2026-12-06: "Late entry shouldn't close until atleast 1pm and after
+// that when it reach 10 players". A newer poker-server sends, on every event
+// that closes late entry early (weekly / monthly qualifiers; null on a league
+// night), lateRegCloseNotBefore (the scheduled start + 2 hours) and
+// lateRegCloseAtPlayersLeft (the last seat place), and the live playersLeft
+// while it runs. From lateRegCloseNotBefore, late entry and re-entry close as
+// soon as the field (having played above that count) is down to it; at
+// lateRegUntil (2:00 PM MT) at the latest. The server decides; these helpers
+// only word it. Without the fields (an older server) every line reads as before.
+
+/** The top place that wins a seat: the seat package's last place, else seatsForTop (null = unknown). */
+function lastSeatPlaceOf(q) {
+  const pkg = normalizeSeatPackage(q && q.seatPackage);
+  if (pkg) return Math.max(...Object.keys(pkg).map(Number));
+  return posInt(q && q.seatsForTop);
+}
+
+/**
+ * The server's early late-entry close for this event, or null (an older
+ * server, a league night, or a field missing): { closeAt, notBefore, until,
+ * early, allWin }. `early` is false when notBefore is not before lateRegUntil
+ * (then only the 2:00 PM clock closes it); `allWin` = everyone left at the
+ * close finishes in a seat place (closeAt is not above the last seat place, or
+ * that place is not known). Reads a normalized item or the server's raw one.
+ */
+export function qualifierLateCloseRule(q) {
+  if (!q || typeof q !== 'object') return null;
+  const closeAt = posInt(q.lateRegCloseAtPlayersLeft);
+  const notBefore = ms(q.lateRegCloseNotBefore);
+  if (!closeAt || notBefore == null) return null;
+  const until = ms(q.lateRegUntil);
+  const top = lastSeatPlaceOf(q);
+  return { closeAt, notBefore, until, early: until == null || notBefore < until, allWin: top == null || closeAt <= top };
+}
+
+/**
+ * The words after "late entry" / "Late registration" while late entry is open
+ * under the early close (null = no early close: the caller keeps its 2:00 PM
+ * words):
+ *   before 1:00 PM   " open until at least 1:00 PM MT"
+ *   from 1:00 PM     " until 2:00 PM MT or 10 players left"
+ *                    (" until 2:00 PM MT" while the server still has it open
+ *                    with 10 or fewer left: a field that never had more)
+ */
+export function qualifierLateWindowTail(q, now = Date.now()) {
+  const rule = qualifierLateCloseRule(q);
+  if (!rule || !rule.early) return null;
+  const until = rule.until != null ? formatDenverTime(rule.until) : '';
+  if (now < rule.notBefore) return ` open until at least ${formatDenverTime(rule.notBefore)}`;
+  if (!until) return ` open until ${rule.closeAt} players are left`;
+  const left = q.status === 'running' ? nonNegInt(q.playersLeft) : null;
+  if (left != null && left >= 1 && left <= rule.closeAt) return ` until ${until}`;
+  return ` until ${until} or ${rule.closeAt} players left`;
+}
+
+/**
+ * The detail window's late-entry sentence under the early close (null = none:
+ * the caller keeps "Late registration closes 2:00 PM MT."):
+ * "Late entry and re-entry stay open until at least 1:00 PM MT. From then,
+ * they close as soon as the field is down to 10 players, so every player left
+ * wins a seat. They close at 2:00 PM MT at the latest."
+ */
+export function qualifierLateCloseRuleText(q) {
+  const rule = qualifierLateCloseRule(q);
+  if (!rule || !rule.early) return null;
+  const from = formatDenverTime(rule.notBefore);
+  const until = rule.until != null ? formatDenverTime(rule.until) : '';
+  let text = `Late entry and re-entry stay open until at least ${from}. From then, they close as soon as the field is down to ${rule.closeAt} players`;
+  text += rule.allWin ? ', so every player left wins a seat.' : '.';
+  if (until) text += ` They close at ${until} at the latest.`;
+  return text;
+}
+
+/**
+ * The card's players line: { left, count, text } - count in bold, then text.
+ * While the event runs (cards dealt, not the held early tables) and the server
+ * sends its live count: "11" + " left of 12 players" (left true); otherwise
+ * "12" (or "12/100" with a cap) + " registered", as before.
+ */
+export function qualifierPlayersLine(q, now = Date.now()) {
+  const players = Math.max(0, Math.floor(Number(q && q.players) || 0));
+  const left = q && q.status === 'running' && !qualifierTablesHeld(q, now) ? nonNegInt(q.playersLeft) : null;
+  if (left != null && left >= 1) {
+    return { left: true, count: String(left), text: players >= left ? ` left of ${players} player${players === 1 ? '' : 's'}` : ' left' };
+  }
+  return { left: false, count: `${players}${q && q.maxPlayers ? `/${q.maxPlayers}` : ''}`, text: ' registered' };
+}
+
 /**
  * The home card's status line: { state, text }.
  *   scheduled  "Sign-up opens 8:00 AM MT"
  *   open       "Sign-up open · starts 11:00 AM MT"
  *   late       "Running · late entry until 2:00 PM MT"
+ *              (2026-12-06, a newer server: "Running · late entry open until
+ *              at least 1:00 PM MT", then "Running · late entry until 2:00 PM
+ *              MT or 10 players left")
  *              (tables open early, cards held: "Tables open · cards at 11:00 AM MT")
  *   running    "Running · late entry closed"
+ *              (closed early: "Running · late entry closed · every player left
+ *              wins a seat"; an older server: "... closed at the seat bubble")
  *   closed     "Sign-up closed"
  *   finished   "Finished" / "Cancelled"
  */
@@ -766,10 +881,18 @@ export function qualifierHomeStatus(q, now = Date.now()) {
     }
     case 'open':
       return { state, text: q.scheduledAt != null && q.scheduledAt > now ? `Sign-up open · starts ${formatDenverTime(q.scheduledAt)}` : 'Sign-up open · starting soon' };
-    case 'late':
+    case 'late': {
+      // 2026-12-06 — a newer server's early close (not before 1:00 PM, then at N left).
+      const tail = qualifierLateWindowTail(q, now);
+      if (tail) return { state, text: `Running · late entry${tail}` };
       return { state, text: q.lateRegUntil != null ? `Running · late entry until ${formatDenverTime(q.lateRegUntil)}` : 'Running · late entry open' };
-    case 'running':
-      return { state, text: q.lateRegClosedReason === 'seat_bubble' ? 'Running · late entry closed at the seat bubble' : 'Running · late entry closed' };
+    }
+    case 'running': {
+      if (q.lateRegClosedReason !== 'seat_bubble') return { state, text: 'Running · late entry closed' };
+      // 2026-12-06 — closed early at the last seat place: everyone left wins a seat.
+      const rule = qualifierLateCloseRule(q);
+      return { state, text: rule && rule.allWin ? 'Running · late entry closed · every player left wins a seat' : 'Running · late entry closed at the seat bubble' };
+    }
     case 'closed':
       return { state, text: 'Sign-up closed' };
     case 'finished':
@@ -782,9 +905,19 @@ export function qualifierHomeStatus(q, now = Date.now()) {
 /**
  * 2026-10-24 (owner 2026-10-23: "Fix both") — the card's short reason once late
  * entry closed at the seat bubble (null otherwise).
+ * 2026-12-06 (owner: "... after that when it reach 10 players") — a newer
+ * server closes it at the LAST seat place (lateRegCloseAtPlayersLeft), so every
+ * player left wins a seat: "Late entry and re-entry closed: 10 players are left
+ * and all of them win seats." (the live playersLeft; without it "... closed:
+ * every player left wins a seat."). An older server (no close count): as before.
  */
 export function qualifierLateRegClosedText(q) {
-  return q && q.lateRegClosedReason === 'seat_bubble' ? 'Late entry and re-entry closed: the seat bubble was reached.' : null;
+  if (!q || q.lateRegClosedReason !== 'seat_bubble') return null;
+  const rule = qualifierLateCloseRule(q);
+  if (!rule || !rule.allWin) return 'Late entry and re-entry closed: the seat bubble was reached.';
+  const left = q.status === 'running' ? nonNegInt(q.playersLeft) : null;
+  if (left != null && left >= 2 && left <= rule.closeAt) return `Late entry and re-entry closed: ${left} players are left and all of them win seats.`;
+  return 'Late entry and re-entry closed: every player left wins a seat.';
 }
 
 /**
