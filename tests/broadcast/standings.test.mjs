@@ -66,7 +66,9 @@ test('players, average, seats and bubble lines', () => {
   assert.equal(seatsLine(p.event, p.standings), 'Top 3 win a championship seat · 19 to the bubble');
   const hfh = fixture('hfh').snapshot.program;
   assert.equal(bubbleLine(hfh.event, hfh.standings), 'On the bubble');
-  assert.equal(bubbleLine({ prizes: { kind: 'seats', paidPlaces: 3, bubblePlace: 4 } }, { playersLeft: 3 }), 'Everyone left wins a seat');
+  // 2026-12-06 — PLACES, never "wins a seat" (the 10-seat yearly cap / the seat pass-down).
+  assert.equal(bubbleLine({ prizes: { kind: 'seats', paidPlaces: 3, bubblePlace: 4 } }, { playersLeft: 3 }), 'Down to the seat-winning places');
+  assert.equal(bubbleLine({ prizes: { kind: 'chips', paidPlaces: 3, bubblePlace: 4 } }, { playersLeft: 3 }), 'Everyone left wins chips');
 });
 
 test('a seat package: Top 10 win 15 championship seats; the winner-only and chip cases', () => {

@@ -51,7 +51,9 @@ const section = (q, heading) => (R.qualifierRulesFor(q).find((s) => s.heading ==
 
 // The new rules lines for the Sunday package (top 10, 1:00 PM / 2:00 PM MT), word for word.
 const NEW_OPEN = 'Late entry and re-entry stay open until at least 1:00 PM MT. They close at 2:00 PM MT at the latest.';
-const NEW_CLOSE = 'From 1:00 PM MT, they close as soon as the field is down to 10 players, so every player left wins a seat. If the field is already down to 10 or fewer at 1:00 PM MT, they close then.';
+// 2026-12-06 (late-entry switch round) - "the seat-winning places", never "every player left
+// wins a seat" (the 10-seat yearly cap and the seat pass-down; poker-server b0aacab's wording).
+const NEW_CLOSE = 'From 1:00 PM MT, they close as soon as the field is down to the seat-winning places (10 players). If the field is already down to 10 or fewer at 1:00 PM MT, they close then.';
 const NEW_SMALL = 'If the field never has more than 10 players, late entry and re-entry stay open until 2:00 PM MT.';
 const NEW_WAIT = 'If the start has to wait for players, level 1 and every break start later. The late entry times (1:00 PM MT and 2:00 PM MT) do not move.';
 const NEW_HFH = 'From 1:00 PM MT, or once late entry has closed, when the seat bubble is reached and two or more tables are still playing, play goes hand-for-hand. Each table plays one hand, then waits until every other table has finished its hand. You see a message when it starts and when it ends.';
@@ -136,20 +138,20 @@ test('late-entry window: "open until at least 1:00 PM MT", then "until 2:00 PM M
   assert.deepEqual(L.qualifierHomeStatus(norm(newerRaw({ lateRegCloseNotBefore: UNTIL })), AT_1230), { state: 'late', text: 'Running · late entry until 2:00 PM MT' });
 });
 
-test('late-closed note (seat_bubble): "N players are left and all of them win seats"; generic and older-server fallbacks', () => {
+test('late-closed note (seat_bubble): "N players are left, all in the seat-winning places"; generic and older-server fallbacks', () => {
   const closed = { lateRegOpen: false, lateRegClosedAt: '2026-12-06T20:05:00.000Z', lateRegClosedReason: 'seat_bubble' };
   assert.equal(L.qualifierLateRegClosedText(norm(newerRaw({ ...closed, playersLeft: 10 }))),
-    'Late entry and re-entry closed: 10 players are left and all of them win seats.');
+    'Late entry and re-entry closed: 10 players are left, all in the seat-winning places.');
   assert.equal(L.qualifierLateRegClosedText(norm(newerRaw({ ...closed, playersLeft: 7 }))),
-    'Late entry and re-entry closed: 7 players are left and all of them win seats.');
-  // No live count (or not a usable one): the generic sentence.
+    'Late entry and re-entry closed: 7 players are left, all in the seat-winning places.');
+  // No live count (or not a usable one): the generic sentence (poker-server b0aacab's words).
   for (const playersLeft of [null, undefined, 1, 0, 12]) {
     assert.equal(L.qualifierLateRegClosedText(norm(newerRaw({ ...closed, playersLeft }))),
-      'Late entry and re-entry closed: every player left wins a seat.', String(playersLeft));
+      'Late entry and re-entry closed: the field is down to the seat-winning places.', String(playersLeft));
   }
   // An older server (no close count) keeps its sentence.
   assert.equal(L.qualifierLateRegClosedText(norm(olderRaw(closed))), 'Late entry and re-entry closed: the seat bubble was reached.');
-  // A close count above the last seat place: never "all of them win seats".
+  // A close count above the last seat place: never "the seat-winning places".
   assert.equal(L.qualifierLateRegClosedText(norm(newerRaw({ ...closed, lateRegCloseAtPlayersLeft: 11, playersLeft: 11 }))),
     'Late entry and re-entry closed: the seat bubble was reached.');
   // Not closed early: no note.
@@ -157,7 +159,7 @@ test('late-closed note (seat_bubble): "N players are left and all of them win se
   assert.equal(L.qualifierLateRegClosedText(norm(newerRaw({ lateRegOpen: false, lateRegClosedReason: 'time' }))), null);
 
   assert.deepEqual(L.qualifierHomeStatus(norm(newerRaw({ ...closed, playersLeft: 10 })), AT_1330),
-    { state: 'running', text: 'Running · late entry closed · every player left wins a seat' });
+    { state: 'running', text: 'Running · late entry closed · the field is down to the seat-winning places' });
   assert.deepEqual(L.qualifierHomeStatus(norm(olderRaw(closed)), AT_1330),
     { state: 'running', text: 'Running · late entry closed at the seat bubble' });
   assert.deepEqual(L.qualifierHomeStatus(norm(newerRaw({ lateRegOpen: false, lateRegClosedReason: 'time' })), Date.parse(UNTIL) + 60000),
@@ -183,7 +185,7 @@ test('detail window sentence: the 1:00 PM floor, the seat-place close, the 2:00 
   // Review fix (C1): the rules page's "never has more than N" exception is in the sentence too
   // (poker-server closes early only for a field that played above the count).
   assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw())),
-    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 10 players, so every player left wins a seat. They close at 2:00 PM MT at the latest. If the field never has more than 10 players, they stay open until then.');
+    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to the seat-winning places (10 players). They close at 2:00 PM MT at the latest. If the field never has more than 10 players, they stay open until then.');
   assert.equal(L.qualifierLateCloseRuleText(norm(olderRaw())), null);
   assert.equal(L.qualifierLateCloseRuleText(norm(leagueRaw())), null);
   assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw({ lateRegCloseNotBefore: UNTIL }))), null);
@@ -191,7 +193,7 @@ test('detail window sentence: the 1:00 PM floor, the seat-place close, the 2:00 
     'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 11 players. They close at 2:00 PM MT at the latest. If the field never has more than 11 players, they stay open until then.');
   // No 2:00 PM time known: neither the latest time nor the exception that names it.
   assert.equal(L.qualifierLateCloseRuleText(norm(newerRaw({ lateRegUntil: null }))),
-    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to 10 players, so every player left wins a seat.');
+    'Late entry and re-entry stay open until at least 1:00 PM MT. From then, they close as soon as the field is down to the seat-winning places (10 players).');
   // The detail window says the same as the rules page's exception line.
   assert.ok(lines(norm(newerRaw())).includes(NEW_SMALL));
   assert.ok(ASCII.test(L.qualifierLateCloseRuleText(norm(newerRaw()))));
@@ -283,7 +285,7 @@ test('rules: the close count follows the item (a 3-seat week), and a count above
   assert.ok(three.includes(NEW_CLOSE.replaceAll('10', '3')));
   const over = section(norm(newerRaw({ lateRegCloseAtPlayersLeft: 11 })), 'Schedule');
   assert.ok(over.includes('From 1:00 PM MT, they close as soon as the field is down to 11 players. If the field is already down to 11 or fewer at 1:00 PM MT, they close then.'));
-  assert.equal(over.some((l) => /wins a seat/.test(l)), false);
+  assert.equal(over.some((l) => /wins a seat|seat-winning/.test(l)), false);
 });
 
 test('rules: the league page is unchanged by the new fields (it has its own rules)', () => {
@@ -329,8 +331,10 @@ test('wiring: the lobby + detail window use the helpers; blue only; the no-show 
 });
 
 test('canonical-features: the new tokens are locked', () => {
+  // 2026-12-06 (late-entry switch round): 'players are left and all of them win seats' and
+  // 'every player left wins a seat' were REPLACED by the seat-winning-places wording.
   for (const t of ['qualifier-players-left', 'qualifier-late-window', 'lateRegCloseNotBefore', 'lateRegCloseAtPlayersLeft',
-    'players are left and all of them win seats', 'every player left wins a seat', 'open until at least',
+    'all in the seat-winning places', 'the field is down to the seat-winning places', 'open until at least',
     'Late entry and re-entry stay open until at least {lateCloseFrom}.',
     'hand-for-hand ends until the bubble is reached again', 'players, they stay open until then.']) {
     assert.ok(CANON.split(/\r?\n/).includes(t), t);
@@ -338,5 +342,10 @@ test('canonical-features: the new tokens are locked', () => {
   // The older tokens stay (their lines are still shown to an older server).
   for (const t of ['qualifier-late-closed-bubble', 'so the bubble is at {bubble} players', 'They stay open until then, even if only a few players are left.', 'late entry until']) {
     assert.ok(CANON.split(/\r?\n/).includes(t), t);
+  }
+  // The retired wording is gone from the manifest (tests/broadcast/lateRegSwitch.test.mjs sweeps
+  // every line the client shows for it).
+  for (const t of ['players are left and all of them win seats', 'every player left wins a seat']) {
+    assert.equal(CANON.split(/\r?\n/).includes(t), false, t);
   }
 });

@@ -1708,17 +1708,34 @@ Rename is not available yet
 # 2026-12-06 (owner: "Late entry shouldn't close until atleast 1pm and after that when it reach 10 players"):
 # the client reads poker-server's lateRegCloseNotBefore / lateRegCloseAtPlayersLeft / playersLeft. The card
 # says "late entry open until at least 1:00 PM MT", then "... until 2:00 PM MT or 10 players left"; a running
-# card shows "11 left of 12 players"; the late-closed note says every player left wins a seat; the rules page
-# has the 1:00 PM floor, the seat-place close and hand-for-hand from 1:00 PM. An older server: as before.
+# card shows "11 left of 12 players"; the late-closed note says the field is down to the seat-winning places;
+# the rules page has the 1:00 PM floor, the seat-place close and hand-for-hand from 1:00 PM. An older server:
+# as before.
+# 2026-12-06 (late-entry switch round): two tokens REPLACED, not dropped - "players are left and all of them
+# win seats" -> "all in the seat-winning places", and "every player left wins a seat" -> "the field is down
+# to the seat-winning places" (poker-server b0aacab's truthful wording: the master's 10-seat yearly cap and
+# the seat pass-down mean a player in a seat-winning place may not get a seat himself).
 qualifier-players-left
 qualifier-late-window
 lateRegCloseNotBefore
 lateRegCloseAtPlayersLeft
-players are left and all of them win seats
-every player left wins a seat
+all in the seat-winning places
+the field is down to the seat-winning places
 open until at least
 Late entry and re-entry stay open until at least {lateCloseFrom}.
 hand-for-hand ends until the bubble is reached again
 # 2026-12-06 review fix (C1): the detail window's late-entry sentence ends with the rules page's
 # exception (a field that never has more than N players stays open until 2:00 PM MT).
 players, they stay open until then.
+# 2026-12-06 (owner: "Also need a switch to open registration without restarting the server"): a site admin
+# sets a running qualifier's late entry to Open / Closed / Automatic (admin -> master API -> poker-server).
+# The client reads the item's lateRegOverride, a lateRegOpen that can go false -> true (no closed state
+# latches), the 'director' close reason and the EFFECTIVE lateRegUntil: the card says "Late entry reopened -
+# open until 3:00 PM MT" while the switch holds it open, the note "Late entry and re-entry were closed by the
+# tournament director." The 'late_reg_reopened' room notice shows like every serverAnnouncement. The stream
+# overlay's seat line says "Down to the seat-winning places" (was "Everyone left wins a seat", never locked).
+lateRegOverride
+qualifier-late-reopened
+Late entry reopened - open until
+closed by the tournament director
+Down to the seat-winning places

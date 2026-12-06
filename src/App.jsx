@@ -96,6 +96,10 @@ import { monthlyQualifierHidden } from './utils/monthlyQualifiers';
 // Denver clock ("2:00 PM MT"), as the qualifier card does. qualifierList is already
 // a static import of this entry (utils/tournamentFinish imports it): no new chunk.
 import { formatDenverTime } from './utils/qualifierList';
+// 2026-12-06 (owner: "Also need a switch to open registration without restarting the
+// server") — every serverAnnouncement with a message is shown, any kind (the late-entry
+// switch's 'late_reg_reopened' included): the pure rule, tested in Node.
+import { serverAnnouncementNotification } from './utils/serverAnnouncement';
 import { noteMaintenanceMode, noteServerConnected } from './services/serverFlags';
 import { shouldApplyRemoteSignOut, noteIgnoredRemoteSignOut } from './services/crossTabSignOut';
 import { maybeOfferGuestCarryOver, resetGuestCarryOver } from './services/guestCarryOver';
@@ -1545,8 +1549,11 @@ function App() {
 
     // Batch 5 (2026-07-01): admin broadcast / maintenance / kick / table-close.
     // These make the AdminDashboard actions visible to players.
+    // 2026-12-06 — the qualifier late-entry notices ride here too ('late_reg_closed',
+    // 'late_reg_reopened'): no kind is filtered out (utils/serverAnnouncement).
     socket.on('serverAnnouncement', (data) => {
-      if (data?.message) useProgressStore.getState().addNotification({ type: 'system', title: 'Announcement', message: String(data.message).slice(0, 280) });
+      const notice = serverAnnouncementNotification(data);
+      if (notice) useProgressStore.getState().addNotification(notice);
     });
     socket.on('maintenanceMode', (data) => {
       try { noteMaintenanceMode(!!data?.enabled); } catch { /* ignore */ }

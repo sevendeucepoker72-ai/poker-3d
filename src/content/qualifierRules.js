@@ -49,7 +49,9 @@
 //                         closes it); lateCloseAt = the players-left count
 //                         ("10"); lateRegUntilTime = lateRegUntil ("2:00 PM
 //                         MT"); lateCloseAllWin = that count is not above the
-//                         last seat place. Absent = the lines above, as before.
+//                         last seat place (the line then says "the
+//                         seat-winning places", never that everyone left
+//                         wins a seat). Absent = the lines above, as before.
 // A rule's `otherwise` may itself be a rule object (checked the same way).
 // So the week's seat package and bubble come from the qualifier itself, and a
 // rule that needs a server change shows only once that server says it does it.
@@ -138,8 +140,12 @@ export const QUALIFIER_RULES = [
         },
       },
       {
+        // 2026-12-06 (late-entry switch round) - "the seat-winning places", never
+        // "every player left wins a seat": the 10-seat yearly cap and the seat
+        // pass-down mean a player in a seat-winning place may not get a seat
+        // himself (poker-server b0aacab says it the same way).
         needs: ['lateCloseFrom', 'lateCloseAt', 'lateCloseAllWin'],
-        text: 'From {lateCloseFrom}, they close as soon as the field is down to {lateCloseAt} players, so every player left wins a seat. If the field is already down to {lateCloseAt} or fewer at {lateCloseFrom}, they close then.',
+        text: 'From {lateCloseFrom}, they close as soon as the field is down to the seat-winning places ({lateCloseAt} players). If the field is already down to {lateCloseAt} or fewer at {lateCloseFrom}, they close then.',
         otherwise: {
           needs: ['lateCloseFrom', 'lateCloseAt'],
           text: 'From {lateCloseFrom}, they close as soon as the field is down to {lateCloseAt} players. If the field is already down to {lateCloseAt} or fewer at {lateCloseFrom}, they close then.',

@@ -5,6 +5,9 @@ import { qualifierSignupState, seatsForTopText, ordinal, formatDenverWhen, quali
 // 2026-12-06 (owner: late entry open until at least 1:00 PM, then closes at the
 // last seat place) — the newer server's late-entry sentence and players left.
 import { qualifierLateCloseRuleText, qualifierPlayersLine } from '../../utils/qualifierList';
+// 2026-12-06 (owner: "Also need a switch to open registration without restarting
+// the server") — late entry held open by the director's switch (effective end).
+import { qualifierLateReopenedText } from '../../utils/qualifierList';
 // 2026-11-21 (owner: the Online League) — a league night's own paragraph and
 // finished line (points, never seats), no credit / Seats lines.
 import { isLeagueItem, qualifierEntryIsFree, qualifierItemResultText, onlineLeagueAboutText } from '../../utils/qualifierList';
@@ -114,7 +117,11 @@ export default function QualifierDashboard({ qualifier, now: nowProp, isRegister
   const lateClosedText = state === 'running' ? qualifierLateRegClosedText(q) : null;
   // 2026-12-06 — a newer server: open until at least 1:00 PM, then closes at the last seat place.
   const lateRuleText = qualifierLateCloseRuleText(q);
+  // 2026-12-06 — the director's switch: closed by him (lateClosedText says so),
+  // or held open until the effective end (the early close does not fire then).
+  const lateReopenedText = qualifierLateReopenedText(q, now);
   if (lateClosedText) windowLines.push(lateClosedText);
+  else if (lateReopenedText) windowLines.push(`${lateReopenedText}.`);
   else if (lateRuleText) windowLines.push(lateRuleText);
   else if (q.lateRegUntil != null) windowLines.push(`Late registration closes ${formatWhen(q.lateRegUntil)}.`);
   // 2026-10-23 (owner: "take breaks") — a newer server sends structure.breaks.

@@ -150,9 +150,13 @@ export function prizeLine(event) {
 
 /**
  * The bubble half: 'On the bubble' (the server says so), '19 to the bubble'
- * (eliminations until the next one out just misses), 'Everyone left wins a
- * seat' / 'Everyone left wins chips' once the field is inside the prize
- * places, or ''.
+ * (eliminations until the next one out just misses), 'Down to the
+ * seat-winning places' / 'Everyone left wins chips' once the field is inside
+ * the prize places, or ''.
+ * 2026-12-06 — seats say PLACES (was 'Everyone left wins a seat'): the
+ * master's 10-seat yearly cap and the seat pass-down mean a player in a
+ * seat-winning place may not get a seat himself (poker-server b0aacab's
+ * wording: "the field is down to the seat-winning places").
  */
 export function bubbleLine(event, standings) {
   const p = isObj(event) && isObj(event.prizes) ? event.prizes : null;
@@ -161,7 +165,7 @@ export function bubbleLine(event, standings) {
   const left = isObj(standings) && Number.isInteger(standings.playersLeft) ? standings.playersLeft : null;
   const paid = posInt(p.paidPlaces) || posInt(p.seatsForTop);
   if (left !== null && paid && left > 0 && left <= paid) {
-    return p.kind === 'seats' ? 'Everyone left wins a seat' : 'Everyone left wins chips';
+    return p.kind === 'seats' ? 'Down to the seat-winning places' : 'Everyone left wins chips';
   }
   const bubble = posInt(p.bubblePlace);
   if (left !== null && bubble && left > bubble) {

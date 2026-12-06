@@ -25,6 +25,9 @@ import {
   // 2026-12-06 (owner: late entry open until at least 1:00 PM, then closes at the
   // last seat place) — the running card's players-left line and late-entry window.
   qualifierPlayersLine, qualifierLateWindowTail,
+  // 2026-12-06 (owner: "Also need a switch to open registration without restarting
+  // the server") — late entry held open / reopened by the director's switch.
+  qualifierLateReopenedText, qualifierLateRegReopened,
 } from '../../utils/qualifierList';
 // 2026-11-21 (owner: the Online League) — every list request asks for league
 // nights too (QUALIFIER_LIST_REQUEST); a league night is free (no credit words),
@@ -218,6 +221,11 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
   // to the shared PlayRefusalNotice instead.
   const [pendingReg, setPendingReg] = useState(null); // { id, kind }
   const [regMsg, setRegMsg] = useState(null);
+  // 2026-12-06 (owner: "Also need a switch to open registration without
+  // restarting the server") — the "late entry is closed" refusal shown in regMsg
+  // ({ id, text }, code 'registration_closed'): dropped once THAT event reopens
+  // (lateRegOpen false -> true), so no closed message outlives the reopen.
+  const closedRefusalRef = useRef(null);
   // 2026-10-23 (owner) — the Weekly Qualifier Rules window (the card's "Rules"
   // link): the id of the qualifier it was opened from, or null. Review fix-up:
   // the window reads that qualifier's own seat package / bubble / server flags.
@@ -405,6 +413,16 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
         try { socket.emit('getQualifierTournaments', QUALIFIER_LIST_REQUEST); } catch { /* next poll */ }
       }, 300 + Math.floor(Math.random() * 1700));
     };
+    // 2026-12-06 — late entry reopened (the director's switch, or 'auto' before
+    // the close is due): a "late entry is closed" refusal still shown for that
+    // event goes (only that refusal: another message stays).
+    const dropClosedRefusalOnReopen = (id, next) => {
+      const shown = closedRefusalRef.current;
+      if (!shown || shown.id !== id) return;
+      if (!qualifierLateRegReopened(listRef.current.find((x) => x.qualifierId === id), next)) return;
+      closedRefusalRef.current = null;
+      setRegMsg((m) => (m === shown.text ? null : m));
+    };
     const updateHandler = (data) => {
       // An older server's delta: status / count only (its player names are not used).
       if (!data?.qualifierId) return;
@@ -414,6 +432,7 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
       if (validStatus && knownStatus.has(id) && knownStatus.get(id) !== validStatus) askListSoon();
       if (validStatus && knownStatus.has(id)) knownStatus.set(id, validStatus);
       const extras = qualifierUpdateExtras(data);
+      dropClosedRefusalOnReopen(id, extras);
       setList((prev) => prev.map((q) => (q.qualifierId !== id ? q : {
         ...q,
         status: validStatus || q.status,
@@ -464,7 +483,11 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
         return;
       }
       if (reportPlayRefusal(data)) { setRegMsg(null); return; }
-      setRegMsg(data?.error || data?.message || 'Registration failed — please try again.');
+      const failText = data?.error || data?.message || 'Registration failed — please try again.';
+      // 2026-12-06 — remember a "late entry is closed" refusal: it goes if that event reopens.
+      closedRefusalRef.current = data?.code === 'registration_closed' && data?.qualifierId != null
+        ? { id: String(data.qualifierId), text: failText } : null;
+      setRegMsg(failText);
     };
 
     // Adaptive polling with exponential backoff (10s, doubling to 2 min while
@@ -493,6 +516,8 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
       // while MONTHLY_QUALIFIERS_SHOWN is false; the server's registry can still
       // hold one (e.g. a cancelled one for ~24 h). Updates only patch listed rows.
       const next = withoutHiddenMonthlyQualifiers(all);
+      // 2026-12-06 — a late entry that reopened since the last list drops its closed refusal.
+      if (closedRefusalRef.current) dropClosedRefusalOnReopen(closedRefusalRef.current.id, next.find((x) => x.qualifierId === closedRefusalRef.current.id));
       // 2026-10-23 — the windows / countdowns move with every list (the local
       // tick is 30 s; the state used to lag the server's flip by up to ~40 s).
       setNow(Date.now());
@@ -744,6 +769,8 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
       );
       // 2026-10-24 (owner 2026-10-23: "Fix both") — late entry and re-entry closed at the
       // seat bubble (a newer server): no late-entry button, a short reason (blue, never red).
+      // 2026-12-06 — the director's close (reason 'director') gets the same blue note; a
+      // reopen brings state 'late' back, so the note goes and the buttons come back.
       const closedText = state === 'running' ? qualifierLateRegClosedText(q) : null;
       const closedNote = closedText ? <div className="qualifier-late-closed-bubble" style={noteStyle('blue')}>{closedText}</div> : null;
       if (!heldNotes && !closedNote) return row;
@@ -1093,6 +1120,9 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
         // newer server's early close ("open until at least 1:00 PM MT", then "... or 10 players left").
         const playersLine = qualifierPlayersLine(q, now);
         const lateTail = state === 'late' && !held ? qualifierLateWindowTail(q, now) : null;
+        // 2026-12-06 (owner: "Also need a switch to open registration without restarting the
+        // server") — held open by the director's switch: "Late entry reopened - open until 3:00 PM MT".
+        const lateReopened = state === 'late' && !held ? qualifierLateReopenedText(q, now) : null;
         return (
           <div key={q.qualifierId} className="qualifier-card" onClick={() => setOpenDashboard(q.qualifierId)} style={{
             background: 'linear-gradient(135deg, rgba(10,10,20,0.95), rgba(20,30,70,0.7))',
@@ -1139,7 +1169,9 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
               {held && (
                 <span className="qualifier-hold-status" style={{ color: '#ffd24a' }}>⏱ {qualifierTablesOpenStatusText(q)}</span>
               )}
-              {lateTail ? (
+              {lateReopened ? (
+                <span className="qualifier-late-reopened" style={{ color: '#6abaff' }}>⏱ {lateReopened}</span>
+              ) : lateTail ? (
                 <span className="qualifier-late-window" style={{ color: '#6abaff' }}>⏱ Late registration{lateTail}</span>
               ) : state === 'late' && !held && q.lateRegUntil != null && (
                 <span style={{ color: '#6abaff' }}>⏱ Late registration until {formatDenverTime(q.lateRegUntil)}</span>
