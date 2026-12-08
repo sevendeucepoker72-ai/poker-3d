@@ -598,6 +598,8 @@ html .hud.cinematic-hud .app-info__item { flex: none; display: inline-flex; alig
 html .hud.cinematic-hud .app-info__sep { padding: 0 6px; color: #4d6e93; }
 html .hud.cinematic-hud .app-info__next,
 html .hud.cinematic-hud .app-info__status { color: #f2cf6b; }
+/* 2026-12-08 - the hand-for-hand banner's word (gold, bold; no red). */
+html .hud.cinematic-hud .app-info__hfh { color: #ffd24a; font-weight: 700; }
 html .hud.cinematic-hud .app-info__pot {
   padding: 1px 8px;
   border-radius: 999px;

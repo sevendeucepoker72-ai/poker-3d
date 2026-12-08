@@ -74,7 +74,7 @@ import { sitOutLimitSentence, bustBannerRemovalLine, shortTableHeldOf, SHORT_TAB
 // 2026-10-22 — the tournament's running level clock, standings line and
 // held-table banner, from the OPTIONAL gameState.tournamentClock.
 import { TournamentClockStrip, TournamentHeldBanner } from './TournamentClockStrip';
-import { tableTournamentClock, formatSecondsClock, spectatorStatusText, handLevelOf, blindsLineText, nextLevelText } from '../../utils/tournamentClock';
+import { tableTournamentClock, formatSecondsClock, spectatorStatusText, handLevelOf, blindsLineText, nextLevelText, handForHandWaitingText } from '../../utils/tournamentClock';
 import { useTournamentClockStore } from '../../store/tournamentClockStore';
 // 2026-10-23 (owner: "Turn all off") — no help tools at a QUALIFIER table.
 import { helpToolsOffAt, helpToolsOffAtAnyTable, QUALIFIER_HELP_TOOLS_OFF_TEXT, VOICE_OFF_QUALIFIER_TEXT, VOICE_REFUSED_ELSEWHERE_MS, voiceOffState, voiceOffEventAction, ownQualifierStreamBlocked } from '../../utils/qualifierHelpTools';
@@ -3615,6 +3615,12 @@ export default function GameHUD() {
   // server deals it once players are moved in). Never via tournamentClock
   // (an unknown pause reason freezes the level clock and reads as a pause).
   const shortTableHeld = shortTableHeldOf(gameState);
+  // 2026-12-08 (owner's pick: "Show 'hand-for-hand on' the first time only.
+  // Later on/off flips update the table banner without a pop-up message.") -
+  // while the clock says hand-for-hand (poker-server sends it only while it
+  // is on), the waiting line says so and Deal now is not offered (the server
+  // holds the table for the others). Absent = off: today's line.
+  const handForHandWaiting = isTournamentState === true ? handForHandWaitingText(tournamentClock) : null;
   // 2026-11-26 (owner FIX 2) — his own seat's sit-out count
   // (gameState.mySitOutLimit, per socket; null / absent = no sentence, the
   // note as before): "Come back within 27 hands or you will be removed."
@@ -4936,7 +4942,7 @@ export default function GameHUD() {
               {tournamentHeld ? (
                 <TournamentHeldBanner clock={tournamentClock} />
               ) : (
-              <span className={cinematicEnabled ? 'app-wait-pill' : undefined} style={{
+              <span className={[cinematicEnabled ? 'app-wait-pill' : '', handForHandWaiting ? 'hud-hfh-waiting' : ''].filter(Boolean).join(' ') || undefined} style={{
                 display: 'inline-flex', alignItems: 'center', gap: 8,
                 padding: '6px 14px', borderRadius: 999,
                 background: 'rgba(120, 160, 255,0.08)', color: '#ffd24a',
@@ -4945,11 +4951,13 @@ export default function GameHUD() {
                 {/* R2 (TABLEUI-17) — CSS-owned so phones / reduced motion stop it. */}
                 <span className="hud-waiting-dot" aria-hidden="true" />
                 {/* 2026-11-26 (owner FIX 1) — a short table held for balancing says so. */}
-                {shortTableHeld ? SHORT_TABLE_WAITING_TEXT : (phase === 'HandComplete' ? 'Starting next hand…' : 'Waiting for players…')}
+                {/* 2026-12-08 — hand-for-hand on: the table's banner (no pop-up after the first). */}
+                {handForHandWaiting || (shortTableHeld ? SHORT_TABLE_WAITING_TEXT : (phase === 'HandComplete' ? 'Starting next hand…' : 'Waiting for players…'))}
               </span>
               )}
-              {/* (FIX 1: no Deal now on a held short table either — the server deals it.) */}
-              {!tournamentHeld && !shortTableHeld && (
+              {/* (FIX 1: no Deal now on a held short table either — the server deals it.
+                  2026-12-08: nor while hand-for-hand holds the table.) */}
+              {!tournamentHeld && !shortTableHeld && !handForHandWaiting && (
               <button
                 className="action-btn deal"
                 onClick={startHand}

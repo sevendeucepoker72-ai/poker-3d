@@ -323,8 +323,9 @@ test('list item: sitOutLimitHands / minTablePlayers pass through normalizeQualif
 
 test('weekly rules: the two new lines only with their flags, in place, plain ASCII; dates bumped', () => {
   // 2026-12-06 (owner) - bumped again by the late-entry close rule (tests/broadcast/lateEntryClose.test.mjs).
-  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-06');
-  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 6, 2026.');
+  // 2026-12-08 (owner) - bumped again: the director's late-entry switch line (tests/broadcast/lateRegSwitch.test.mjs).
+  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-08');
+  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 8, 2026.');
   const plain = R.qualifierRulesFor(L.normalizeQualifierItem(weeklyRaw()));
   const plainLines = plain.flatMap((s) => s.rules);
   assert.equal(plainLines.includes(WEEKLY_SITOUT), false, 'no limit line from a server that does not enforce it');
@@ -673,8 +674,10 @@ test('GameHUD: the bust banner says removed for sitting out; a bust banner is un
 test('GameHUD: a held short table says so and offers no Deal now; the tournament clock is not used for it', () => {
   assert.match(HUD, /const shortTableHeld = shortTableHeldOf\(gameState\);/);
   const wait = between(HUD, ') : isWaiting ? (', ') : hasDrawPhase && isDrawPhase ? (');
-  assert.match(wait, /\{shortTableHeld \? SHORT_TABLE_WAITING_TEXT : \(phase === 'HandComplete' \? 'Starting next hand…' : 'Waiting for players…'\)\}/);
-  const deal = between(wait, '{!tournamentHeld && !shortTableHeld && (', 'Deal now');
+  // 2026-12-08 - hand-for-hand's waiting line comes first (tests/broadcast/handForHandBanner.test.mjs);
+  // the short-table line and today's line are unchanged behind it.
+  assert.match(wait, /\{handForHandWaiting \|\| \(shortTableHeld \? SHORT_TABLE_WAITING_TEXT : \(phase === 'HandComplete' \? 'Starting next hand…' : 'Waiting for players…'\)\)\}/);
+  const deal = between(wait, '{!tournamentHeld && !shortTableHeld && !handForHandWaiting && (', 'Deal now');
   assert.match(deal, /onClick=\{startHand\}/);
   assert.equal((stripComments(wait).match(/Deal now/g) || []).length, 1, 'one Deal now button, behind both holds');
   assertNoRedOrAmber(wait, 'waiting area');

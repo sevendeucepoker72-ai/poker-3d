@@ -22,6 +22,13 @@
  *   dealsAt                  — prestart: when the first cards are dealt
  *   resumesAt                — break: when play resumes
  *   playersLeft, entries, avgStack, paidPlaces — the standings line
+ *   handForHand, handForHandRound, handForHandText — 2026-12-08: sent ONLY
+ *                              while a qualifier plays hand-for-hand
+ *                              (poker-server handForHandClockFields); absent =
+ *                              off. The table's hand-for-hand banner (the
+ *                              strip's "hand-for-hand" word and the waiting
+ *                              line) reads them on every frame, so it flips
+ *                              with every on / off without a pop-up.
  * The client adds `receivedAt` (its own clock when the frame carrying this
  * clock arrived — stampTournamentClockReceipt) and `skewMs` so the countdown
  * ticks locally: skew = receivedAt - serverNow (the smallest of the recent
@@ -102,6 +109,25 @@ function normalizeReason(v) {
 }
 
 /**
+ * 2026-12-08 (owner's pick, verbatim: "Show 'hand-for-hand on' the first time
+ * only. Later on/off flips update the table banner without a pop-up message.")
+ * - poker-server pops the announcement up only the first time; every on / off
+ * after that changes only the clock's handForHand fields, and THIS is the
+ * table's banner: the word in the level strip (both skins) and, between
+ * hands, the waiting line (no Deal now: the server holds the table).
+ */
+export const HAND_FOR_HAND_TAG = 'hand-for-hand';
+/** The waiting line when the server sends no handForHandText (its own words, poker-server QUALIFIER_HAND_FOR_HAND_TEXT). */
+export const HAND_FOR_HAND_WAITING_TEXT = 'Hand-for-hand: waiting for the other tables to finish their hand';
+const HAND_FOR_HAND_TEXT_MAX = 200;
+
+function handForHandTextOf(v) {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return t ? t.slice(0, HAND_FOR_HAND_TEXT_MAX) : null;
+}
+
+/**
  * The server's `tournamentClock` → a plain model, or null when there is none
  * (a cash table, an older server, a malformed value). Never throws.
  */
@@ -147,7 +173,22 @@ export function normalizeTournamentClock(raw) {
     entries: posInt(raw.entries ?? raw.totalEntries),
     avgStack: posInt(raw.avgStack ?? raw.averageStack),
     paidPlaces: posInt(raw.paidPlaces ?? raw.seatsForTop),
+    // 2026-12-08 - hand-for-hand (absent = off: the delta merge replaces the
+    // whole clock object, so an "off" frame never leaves a stale true behind).
+    handForHand: raw.handForHand === true,
+    handForHandRound: raw.handForHand === true ? posInt(raw.handForHandRound) : null,
+    handForHandText: raw.handForHand === true ? handForHandTextOf(raw.handForHandText) : null,
   };
+}
+
+/**
+ * 2026-12-08 - the waiting line of a table playing hand-for-hand (the
+ * server's handForHandText, else HAND_FOR_HAND_WAITING_TEXT), or null when it
+ * is not. Never throws.
+ */
+export function handForHandWaitingText(clock) {
+  if (!clock || typeof clock !== 'object' || clock.handForHand !== true) return null;
+  return clock.handForHandText || HAND_FOR_HAND_WAITING_TEXT;
 }
 
 // The smallest (receipt - serverNow) over the last clock frames = the clock
@@ -299,6 +340,8 @@ export function clockStripParts(clock, remainingMs) {
     else if (clock.pauseReason === 'held') tail.push('on hold');
     else tail.push('clock paused');
   }
+  // 2026-12-08 - the hand-for-hand banner's word (shown while it is on).
+  if (clock.handForHand === true) tail.push(HAND_FOR_HAND_TAG);
   const startsWithTime = !atTop && !!clockText;
   return {
     main: head.join(' · '),

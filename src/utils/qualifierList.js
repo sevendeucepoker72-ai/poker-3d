@@ -194,6 +194,16 @@ function lateRegOverrideOf(v) {
   return v === 'open' || v === 'closed' ? v : null;
 }
 
+/**
+ * 2026-12-08 (owner's pick) - a newer poker-server's `lateRegExtended`: true =
+ * the director opened a late entry the players last saw OPEN (an extension),
+ * false = he reopened it after a real close (any reason), else null (no open
+ * switch, or an older server that never sends it).
+ */
+function lateRegExtendedOf(v) {
+  return typeof v === 'boolean' ? v : null;
+}
+
 /** 2026-11-21 — 'league' | 'qualifier': the server's `kind`, else from the type. */
 function kindOf(rawKind, type) {
   if (rawKind === 'league' || rawKind === 'qualifier') return rawKind;
@@ -308,6 +318,12 @@ export function normalizeQualifierItem(raw) {
     // (automatic, or an older server). While it is 'open' the server's
     // `lateRegUntil` is the EFFECTIVE end (after any extension past 2:00 PM).
     lateRegOverride: lateRegOverrideOf(raw.lateRegOverride),
+    // 2026-12-08 (owner's pick: "Late entry extended - open until H:MM PM MT" when
+    // the director opens a late entry that had NOT closed; "reopened" only after a
+    // real close) - a newer poker-server's lateRegExtended while the switch holds
+    // late entry open: true = extended, false = reopened after a close, null = no
+    // open switch or an older server (the card then says "reopened", as before).
+    lateRegExtended: lateRegExtendedOf(raw.lateRegExtended),
     // 2026-12-06 (owner: "Late entry shouldn't close until atleast 1pm and after
     // that when it reach 10 players") - additive, from a newer poker-server, on
     // every event that closes late entry early (weekly / monthly qualifiers; null
@@ -726,6 +742,9 @@ export function qualifierUpdateExtras(data) {
   // extension past 2:00 PM), ONLY when the frame carries them (an older
   // server's update has neither: the listed values stay; never cleared by junk).
   if (data.lateRegOverride !== undefined) out.lateRegOverride = lateRegOverrideOf(data.lateRegOverride);
+  // 2026-12-08 - "extended" vs "reopened", ONLY when the frame carries it (an
+  // older server never does: the listed value, null, stays).
+  if (data.lateRegExtended !== undefined) out.lateRegExtended = lateRegExtendedOf(data.lateRegExtended);
   if (data.lateRegUntil !== undefined) {
     const until = ms(data.lateRegUntil);
     if (until != null) out.lateRegUntil = until;
@@ -916,7 +935,9 @@ export function qualifierPlayersLine(q, now = Date.now()) {
 // qualifierTournamentUpdate: lateRegOverride ('open' | 'closed' | null),
 // lateRegOpen (it can go false -> true now), lateRegClosedReason 'director' for
 // a director close, and the EFFECTIVE lateRegUntil (moved by an extension past
-// 2:00 PM). Every room of the event also gets a serverAnnouncement (kind
+// 2:00 PM). 2026-12-08: + lateRegExtended (true = he opened a late entry that
+// had not closed: "extended"; false = reopened after a close). Every room of
+// the event also gets a serverAnnouncement (kind
 // 'late_reg_reopened' / 'late_reg_closed'), shown like any announcement. An
 // older server sends none of these: every line reads as before.
 
@@ -928,11 +949,18 @@ export const QUALIFIER_LATE_REG_DIRECTOR_CLOSED_TEXT = 'Late entry and re-entry 
  * 'open', the server says open, the card is in late entry): "Late entry
  * reopened - open until 3:00 PM MT" (the EFFECTIVE end, on the Denver clock);
  * "Late entry reopened" when the server sent no end; null otherwise.
+ * 2026-12-08 (owner's pick) - "Late entry extended - open until 3:00 PM MT"
+ * when a newer server says the director opened a late entry the players last
+ * saw OPEN (`lateRegExtended` true); "reopened" stays only after a real close
+ * (false) and for an older server that never says (null). Same " - " style.
  */
 export function qualifierLateReopenedText(q, now = Date.now()) {
   if (!q || q.lateRegOverride !== 'open' || q.lateRegOpen !== true) return null;
   if (qualifierSignupState(q, now) !== 'late') return null;
   const until = q.lateRegUntil != null ? formatDenverTime(q.lateRegUntil) : '';
+  // Both sentences written out whole: each is a canonical-features token (the
+  // deploy greps the built bundle for the literal text).
+  if (q.lateRegExtended === true) return until ? `Late entry extended - open until ${until}` : 'Late entry extended';
   return until ? `Late entry reopened - open until ${until}` : 'Late entry reopened';
 }
 
@@ -976,7 +1004,8 @@ export function qualifierClosedRefusal(data, text) {
  *              at least 1:00 PM MT", then "Running · late entry until 2:00 PM
  *              MT or 10 players left")
  *              (held open by the director's switch: "Late entry reopened -
- *              open until 3:00 PM MT", qualifierLateReopenedText)
+ *              open until 3:00 PM MT", or "Late entry extended - open until
+ *              3:00 PM MT" when it had not closed, qualifierLateReopenedText)
  *              (tables open early, cards held: "Tables open · cards at 11:00 AM MT")
  *   running    "Running · late entry closed"
  *              (closed early: "Running · late entry closed · the field is down

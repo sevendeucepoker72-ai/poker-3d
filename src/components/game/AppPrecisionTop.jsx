@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { useTimerStore } from '../../store/timerStore';
 import {
   clockSkewMs, levelRemainingMs, levelBarFraction, levelBarColor, formatClock,
-  formatSecondsClock, standingsParts,
+  formatSecondsClock, standingsParts, HAND_FOR_HAND_TAG,
 } from '../../utils/tournamentClock';
 
 const chips = (n) => Number(n || 0).toLocaleString('en-US');
@@ -171,6 +171,9 @@ function clockExtras(clock, handNext) {
     const r = clock.pauseReason;
     out.push({ k: 'status', t: r === 'prestart' ? 'not started' : r === 'break' ? 'on break' : r === 'held' ? 'on hold' : 'clock paused', cls: 'app-info__status' });
   }
+  // 2026-12-08 (owner's pick: later hand-for-hand on / off flips update the
+  // table banner without a pop-up) - the banner's word while it is on.
+  if (clock.handForHand === true) out.push({ k: 'hfh', t: HAND_FOR_HAND_TAG, cls: 'app-info__hfh' });
   const st = standingsParts(clock);
   if (st) {
     // the average stack drops first on narrow phones (as the old strip did)

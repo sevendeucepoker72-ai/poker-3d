@@ -1744,3 +1744,17 @@ Down to the seat-winning places
 # 2:00 PM), like a registration_closed one. (Review fix C-D1, no token: while the switch is in force the
 # Rules window keeps the standing 2:00 PM MT close and leaves out "do not move"; tests lock it.)
 signup_closed
+# 2026-12-08 (owner's pick) - "Late entry extended - open until H:MM PM MT" when the director opens a late
+# entry that had NOT closed (a newer poker-server's lateRegExtended true on the list item and every lobby
+# push); "Late entry reopened - open until ..." stays only after a real close (false) or from a server that
+# never says (null). The Rules window's Schedule says the director may change late entry on the day.
+lateRegExtended
+Late entry extended - open until
+The tournament director may close late entry early, reopen it, or extend it past 2:00 PM MT.
+# 2026-12-08 (owner's pick: "Show 'hand-for-hand on' the first time only. Later on/off flips update the table
+# banner without a pop-up message.") - the table's hand-for-hand banner, from the clock's handForHand fields
+# (sent only while it is on): the waiting line (no Deal now) and the "hand-for-hand" word in the level strip
+# (APP Precision: app-info__hfh). poker-server pops the announcement up only the first time.
+hud-hfh-waiting
+app-info__hfh
+Hand-for-hand: waiting for the other tables to finish their hand

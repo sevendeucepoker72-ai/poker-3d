@@ -464,3 +464,116 @@ test('canonical-features: the switch tokens are locked; the retired seat wording
   }
   for (const t of ['players are left and all of them win seats', 'every player left wins a seat']) assert.equal(lines.includes(t), false, t);
 });
+
+// ── 2026-12-08 (owner's pick) - "extended" while open, "reopened" only after a real close ──
+// The owner's words: late entry the director opens while it is still open shows
+// "Late entry extended - open until H:MM PM MT"; "reopened" stays only after a real
+// close (any reason). A newer poker-server sends lateRegExtended on the list item and
+// every lobby push (true = extended, false = reopened after a close, null = no open
+// switch); an older one never does, and the card then says "reopened" as before.
+
+test('2026-12-08 normalize + extras: lateRegExtended passes through as a boolean, merges ONLY when sent; junk and an older server read null', () => {
+  assert.equal(norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: true })).lateRegExtended, true);
+  assert.equal(norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: false })).lateRegExtended, false);
+  for (const v of [null, undefined, 'true', 1, 0, '', {}]) assert.equal(norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: v })).lateRegExtended, null, String(v));
+  assert.equal(norm(olderRaw()).lateRegExtended, null);
+  assert.equal(norm(switchRaw()).lateRegExtended, null);
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegExtended: true }), { lateRegExtended: true });
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegExtended: false }), { lateRegExtended: false });
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegExtended: null }), { lateRegExtended: null });
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegExtended: 'yes' }), { lateRegExtended: null });
+  assert.equal('lateRegExtended' in L.qualifierUpdateExtras({ lateRegOverride: 'open' }), false, 'an older frame never clears it');
+});
+
+test('2026-12-08 the card: held open while it was still open says "extended"; after a real close "reopened"; an older switch server "reopened"', () => {
+  // Held open at 12:10 PM before any close (the same 2:00 PM end): "extended".
+  const held = norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: true }));
+  assert.equal(L.qualifierLateReopenedText(held, AT_1210), 'Late entry extended - open until 2:00 PM MT');
+  const v = view(held, AT_1330);
+  assert.equal(v.state, 'late');
+  assert.equal(v.home, 'Late entry extended - open until 2:00 PM MT');
+  assert.equal(v.playTab, 'Late entry extended - open until 2:00 PM MT');
+  assert.equal(v.detail, 'Late entry extended - open until 2:00 PM MT.');
+  assert.equal(v.lateRegister, true);
+  // Extended past 2:00 PM (the effective end).
+  const past = norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: true, lateRegUntil: EXTENDED, signupClosesAt: EXTENDED }));
+  assert.equal(view(past, AT_1430).home, 'Late entry extended - open until 3:00 PM MT');
+  // No end sent: the word alone.
+  assert.equal(L.qualifierLateReopenedText({ ...held, lateRegUntil: null }, AT_1210), 'Late entry extended');
+  assert.equal(L.qualifierLateReopenedText({ ...norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: false })), lateRegUntil: null }, AT_1210), 'Late entry reopened');
+  // Reopened after a close: "reopened" (the same " - " style).
+  const reopened = norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: false }));
+  assert.equal(view(reopened, AT_1330).home, 'Late entry reopened - open until 2:00 PM MT');
+  // A switch server without the field (2026-12-06's): "reopened", word for word as before.
+  assert.equal(view(norm(switchRaw({ lateRegOverride: 'open' })), AT_1330).home, 'Late entry reopened - open until 2:00 PM MT');
+  // Not held open: no such line whatever the field says.
+  assert.equal(L.qualifierLateReopenedText(norm(switchRaw({ lateRegExtended: true })), AT_1330), null);
+  for (const l of [v.home, v.detail]) assert.ok(ASCII.test(l.replace('·', '')), l);
+});
+
+test('2026-12-08 through the lobby pushes: open while open -> "extended"; the director closes; opens again -> "reopened"', () => {
+  const listed = norm(switchRaw({ playersLeft: 12 }));
+  const extended = applyUpdate(listed, { qualifierId: 'w-1206', status: 'running', lateRegOpen: true, lateRegClosedAt: null, lateRegClosedReason: null,
+    lateRegUntil: UNTIL, lateRegOverride: 'open', lateRegExtended: true, playersLeft: 12 });
+  assert.equal(view(extended, AT_1330).home, 'Late entry extended - open until 2:00 PM MT');
+  // He moves the end to 3:00 PM: still "extended" (the server keeps it for the open streak).
+  const moved = applyUpdate(extended, { qualifierId: 'w-1206', lateRegOpen: true, lateRegUntil: EXTENDED, lateRegOverride: 'open', lateRegExtended: true });
+  assert.equal(view(moved, AT_1430).home, 'Late entry extended - open until 3:00 PM MT');
+  const closed = applyUpdate(moved, { qualifierId: 'w-1206', lateRegOpen: false, lateRegClosedAt: '2026-12-06T21:35:00.000Z', lateRegClosedReason: 'director',
+    lateRegUntil: UNTIL, lateRegOverride: 'closed', lateRegExtended: null });
+  assert.equal(view(closed, AT_1430).home, 'Running · late entry closed by the tournament director');
+  assert.equal(closed.lateRegExtended, null);
+  const again = applyUpdate(closed, { qualifierId: 'w-1206', lateRegOpen: true, lateRegClosedAt: null, lateRegClosedReason: null,
+    lateRegUntil: EXTENDED, lateRegOverride: 'open', lateRegExtended: false });
+  assert.equal(view(again, AT_1430).home, 'Late entry reopened - open until 3:00 PM MT');
+  assert.equal(view(again, AT_1430).detail, 'Late entry reopened - open until 3:00 PM MT.');
+  // An older server's reopen frame (no lateRegExtended) after an "extended" streak: the listed
+  // value is kept only while it is sent; this frame comes from a server that never sends it,
+  // so the item never had it (null) and reads "reopened".
+  const olderOpen = applyUpdate(norm(switchRaw()), { qualifierId: 'w-1206', lateRegOpen: true, lateRegOverride: 'open' });
+  assert.equal(view(olderOpen, AT_1330).home, 'Late entry reopened - open until 2:00 PM MT');
+});
+
+test("2026-12-08 the toast: the server's \"extended until\" sentence is shown like any announcement (kind late_reg_reopened, extended:true)", () => {
+  const msg = 'Late entry and re-entry are extended until 3:00 PM MT.';
+  assert.deepEqual(A.serverAnnouncementNotification({ kind: 'late_reg_reopened', extended: true, message: msg, lateRegUntil: EXTENDED, tournamentId: 't-1206', qualifierId: 'w-1206', at: 1 }),
+    { type: 'system', title: 'Announcement', message: msg });
+  assert.deepEqual(A.serverAnnouncementNotification({ kind: 'late_reg_reopened', extended: true, message: 'Late entry and re-entry now close at 1:30 PM MT.' }),
+    { type: 'system', title: 'Announcement', message: 'Late entry and re-entry now close at 1:30 PM MT.' });
+});
+
+test("2026-12-08 rules page: the director's line, in Schedule, for every weekly (automatic, under the switch, an older server); never on the league page; date bumped", () => {
+  const LINE = 'The tournament director may close late entry early, reopen it, or extend it past 2:00 PM MT.';
+  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-08');
+  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 8, 2026.');
+  const cases = {
+    automatic: switchRaw(), heldOpen: switchRaw({ lateRegOverride: 'open', lateRegExtended: true }),
+    extended: switchRaw({ lateRegOverride: 'open', lateRegUntil: EXTENDED, signupClosesAt: EXTENDED }),
+    closed: switchRaw({ lateRegOverride: 'closed', lateRegOpen: false, lateRegClosedReason: 'director' }), older: olderRaw(), none: null,
+  };
+  for (const [name, raw] of Object.entries(cases)) {
+    const q = raw ? norm(raw) : null;
+    const sched = R.qualifierRulesFor(q).find((s) => s.heading === 'Schedule').rules;
+    assert.equal(sched.filter((l) => l === LINE).length, 1, name);
+    // Right after the start-waits line (the "do not move" sentence is about a late START).
+    const at = sched.indexOf(LINE);
+    assert.match(sched[at - 1], /^If the start has to wait for players, level 1 and every break start later\./, name);
+    assert.ok(rulesLateLines(q).includes(LINE), name);
+  }
+  assert.ok(ASCII.test(LINE));
+  assert.equal(LINE.includes(String.fromCharCode(0xae)) || LINE.includes('(R)'), false);   // TM, never the registered mark
+  // The Online League page has its own rules: no director line.
+  const league = R.rulesPageFor(norm({ qualifierId: 'league-1', type: 'online_league', kind: 'league', name: 'Online League', status: 'running', scheduledAt: START }));
+  assert.equal(JSON.stringify(league.sections).includes('extend it past 2:00 PM MT'), false);
+});
+
+test('2026-12-08 canonical-features: the "extended" tokens are locked', () => {
+  const lines = CANON.split(/\r?\n/);
+  for (const t of ['lateRegExtended', 'Late entry extended - open until', 'Late entry reopened - open until',
+    'The tournament director may close late entry early, reopen it, or extend it past 2:00 PM MT.']) {
+    assert.ok(lines.includes(t), t);
+  }
+  const src = readSrc('utils/qualifierList.js');
+  assert.ok(src.includes('`Late entry extended - open until ${until}`'));
+  assert.ok(src.includes('`Late entry reopened - open until ${until}`'));
+});

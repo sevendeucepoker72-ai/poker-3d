@@ -91,8 +91,11 @@ export const QUALIFIER_RULES_SUBTITLE = 'Every Sunday at 11:00 AM MT on american
 // 2026-12-06 (owner): late entry stays open until at least 1:00 PM MT, then
 // closes at the last seat place; hand-for-hand from 1:00 PM. Shown only with
 // the server's lateRegCloseNotBefore / lateRegCloseAtPlayersLeft.
+// 2026-12-08 (owner) - the director's late-entry switch on the page: "The
+// tournament director may close late entry early, reopen it, or extend it past
+// 2:00 PM MT." (Schedule; always shown: the live poker-server has the switch).
 /** The day these rules were last changed (YYYY-MM-DD, shown as "Updated Oct 23, 2026."). */
-export const QUALIFIER_RULES_UPDATED = '2026-12-06';
+export const QUALIFIER_RULES_UPDATED = '2026-12-08';
 
 /**
  * The published latest close of late entry and re-entry for the Sunday 11:00 AM
@@ -191,6 +194,12 @@ export const QUALIFIER_RULES = [
           otherwise: 'If the start has to wait for players, level 1 and every break start later. Late entry still closes by 2:00 PM MT.',
         },
       },
+      // 2026-12-08 (owner) - the director's late-entry switch (poker-server
+      // POST /api/qualifiers/late-reg, admin Championship Hub "Late entry": Open /
+      // Closed / Automatic; an 'open' may carry an end past 2:00 PM, at most the
+      // start + 6 h). Every line above is the STANDING rule; this one says he may
+      // change it on the day. Not on the Online League page (its own rules).
+      'The tournament director may close late entry early, reopen it, or extend it past 2:00 PM MT.',
       'Leave any other americanpubpoker.online table first. You cannot late-register or re-enter while you are seated somewhere else.',
       'If you are seated somewhere else at 11:00, your qualifier seat is dealt in without you until you leave that table and tap Go to my table.',
     ],
