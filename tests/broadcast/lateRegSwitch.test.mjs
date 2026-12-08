@@ -577,3 +577,67 @@ test('2026-12-08 canonical-features: the "extended" tokens are locked', () => {
   assert.ok(src.includes('`Late entry extended - open until ${until}`'));
   assert.ok(src.includes('`Late entry reopened - open until ${until}`'));
 });
+
+// ── Review fix S2 (2026-12-08) - a SHORTENED window is neither "extended" nor "reopened" ──
+// An API `until` EARLIER than the normal close, on a late entry that never closed
+// (the admin panel sends an `until` only after the normal close), used to read
+// "Late entry extended - open until 1:20 PM MT" while the toast said "... now close
+// at 1:20 PM MT.". A newer poker-server sends lateRegShortened true (and
+// lateRegExtended null); the card then says "Late entry open until 1:20 PM MT".
+const AT_1300 = Date.parse('2026-12-06T20:00:00.000Z');
+const SHORT_UNTIL = '2026-12-06T20:20:00.000Z';   // 1:20 PM MT
+
+test('S2 normalize + extras: lateRegShortened is a real true only; merges ONLY when sent; an older server reads false', () => {
+  assert.equal(norm(switchRaw({ lateRegOverride: 'open', lateRegShortened: true })).lateRegShortened, true);
+  for (const v of [false, null, undefined, 'true', 1, {}]) assert.equal(norm(switchRaw({ lateRegOverride: 'open', lateRegShortened: v })).lateRegShortened, false, String(v));
+  assert.equal(norm(olderRaw()).lateRegShortened, false);
+  assert.equal(norm(switchRaw()).lateRegShortened, false);
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegShortened: true }), { lateRegShortened: true });
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegShortened: false }), { lateRegShortened: false });
+  assert.deepEqual(L.qualifierUpdateExtras({ lateRegShortened: 'yes' }), { lateRegShortened: false });
+  assert.equal('lateRegShortened' in L.qualifierUpdateExtras({ lateRegOverride: 'open', lateRegExtended: true }), false, 'an older frame never clears it');
+});
+
+test('S2 the card: held open to 1:20 PM (before the normal 2:00 PM close) says "Late entry open until 1:20 PM MT", never "extended" / "reopened"', () => {
+  const short = norm(switchRaw({ lateRegOverride: 'open', lateRegExtended: null, lateRegShortened: true, lateRegUntil: SHORT_UNTIL, signupClosesAt: SHORT_UNTIL }));
+  assert.equal(L.qualifierLateReopenedText(short, AT_1210), 'Late entry open until 1:20 PM MT');
+  const v = view(short, AT_1300);
+  assert.equal(v.state, 'late');
+  assert.equal(v.home, 'Late entry open until 1:20 PM MT');
+  assert.equal(v.playTab, 'Late entry open until 1:20 PM MT');
+  assert.equal(v.detail, 'Late entry open until 1:20 PM MT.');
+  assert.equal(v.lateRegister, true);
+  for (const l of [v.home, v.playTab, v.detail]) {
+    assert.doesNotMatch(l, /extended|reopened/, l);
+    assert.ok(ASCII.test(l), l);
+  }
+  // It wins over a stray lateRegExtended either way (the server sends null with it).
+  for (const ext of [true, false]) assert.equal(L.qualifierLateReopenedText({ ...short, lateRegExtended: ext }, AT_1210), 'Late entry open until 1:20 PM MT');
+  // No end sent: the words alone.
+  assert.equal(L.qualifierLateReopenedText({ ...short, lateRegUntil: null }, AT_1210), 'Late entry open');
+  // Not held open: no such line whatever the field says.
+  assert.equal(L.qualifierLateReopenedText(norm(switchRaw({ lateRegShortened: true })), AT_1210), null);
+});
+
+test('S2 through the lobby pushes: shortened -> "open until"; moved past 2:00 PM -> "extended" (the flag clears); an older server\'s frame keeps the listed value', () => {
+  const listed = norm(switchRaw({ playersLeft: 12 }));
+  const short = applyUpdate(listed, { qualifierId: 'w-1206', status: 'running', lateRegOpen: true, lateRegClosedAt: null, lateRegClosedReason: null,
+    lateRegUntil: SHORT_UNTIL, lateRegOverride: 'open', lateRegExtended: null, lateRegShortened: true, playersLeft: 12 });
+  assert.equal(view(short, AT_1300).home, 'Late entry open until 1:20 PM MT');
+  const moved = applyUpdate(short, { qualifierId: 'w-1206', lateRegOpen: true, lateRegUntil: EXTENDED, lateRegOverride: 'open', lateRegExtended: true, lateRegShortened: false });
+  assert.equal(moved.lateRegShortened, false);
+  assert.equal(view(moved, AT_1430).home, 'Late entry extended - open until 3:00 PM MT');
+  // The director closes: the shortened flag the server sends false; the closed line, as before.
+  const closed = applyUpdate(short, { qualifierId: 'w-1206', lateRegOpen: false, lateRegClosedAt: '2026-12-06T20:10:00.000Z', lateRegClosedReason: 'director',
+    lateRegUntil: UNTIL, lateRegOverride: 'closed', lateRegExtended: null, lateRegShortened: false });
+  assert.equal(view(closed, AT_1300).home, 'Running · late entry closed by the tournament director');
+  // An older switch server (no lateRegShortened): "reopened", word for word as before.
+  const olderOpen = applyUpdate(norm(switchRaw()), { qualifierId: 'w-1206', lateRegOpen: true, lateRegOverride: 'open', lateRegUntil: SHORT_UNTIL });
+  assert.equal(view(olderOpen, AT_1210).home, 'Late entry reopened - open until 1:20 PM MT');
+});
+
+test('S2 canonical-features: the shortened-window tokens are locked', () => {
+  const lines = CANON.split(/\r?\n/);
+  for (const t of ['lateRegShortened', 'Late entry open until']) assert.ok(lines.includes(t), t);
+  assert.ok(readSrc('utils/qualifierList.js').includes('`Late entry open until ${until}`'));
+});

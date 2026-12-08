@@ -1758,3 +1758,8 @@ The tournament director may close late entry early, reopen it, or extend it past
 hud-hfh-waiting
 app-info__hfh
 Hand-for-hand: waiting for the other tables to finish their hand
+# Review fix S2 (2026-12-08) - "Late entry open until H:MM PM MT" when a newer poker-server says the director
+# holds open a late entry that had NOT closed but moved its end EARLIER than the normal close (lateRegShortened
+# true on the list item and every lobby push; a raw API until): neither "extended" nor "reopened".
+lateRegShortened
+Late entry open until
