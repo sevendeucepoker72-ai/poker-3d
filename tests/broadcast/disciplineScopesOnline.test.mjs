@@ -513,7 +513,7 @@ test('static: the sheet / card / notice copy (TM sign, never the registered sign
   }
 });
 
-test('canonical-features: the 7 step-5 tokens are locked and each is a literal in the source', () => {
+test('canonical-features: the 7 step-5 string-literal tokens are locked and each is a quoted literal in the source (the 8th, onlineConductSheet, a property: the R2-P3D-TOKEN test below)', () => {
   const lines = fs.readFileSync(new URL('canonical-features.txt', ROOT_DIR), 'utf8').split('\n').map((l) => l.trim());
   const tokens = [
     'play-refusal-details', 'chat-refusal-notice', 'chat_restricted', 'account-notice-card',
@@ -526,4 +526,25 @@ test('canonical-features: the 7 step-5 tokens are locked and each is a literal i
     'components/ui/AccountNoticeCard.jsx', 'components/ui/OnlineConductSheet.jsx', 'store/accountNoticeStore.js',
   ].map(readSrc).join('\n');
   for (const t of tokens) assert.ok(src.includes(`'${t}'`) || src.includes(`"${t}"`), `string literal in source: ${t}`);
+});
+
+test('R2-P3D-TOKEN: onlineConductSheet (the daily-sheet gate) is a NON-comment manifest line and a property in code', () => {
+  const raw = fs.readFileSync(new URL('canonical-features.txt', ROOT_DIR), 'utf8');
+  // the deploy grep's own reader (deploy-online.mjs): trimmed, non-blank, not '#'
+  const deployTokens = raw.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  assert.ok(deployTokens.includes('onlineConductSheet'), 'onlineConductSheet must be a token the deploy grep checks, not only a comment');
+  assert.equal(count(raw, '\r'), 0, 'manifest stays LF');
+  // a property access / object key in code (minification keeps property names), not only in comments
+  const code = (rel) => readSrc(rel)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').map((l) => l.replace(/^\s*\/\/.*$/, '')).join('\n');
+  const me = code('utils/meRefresh.js');
+  const acc = code('store/accountNoticeStore.js');
+  assert.ok(me.includes('onlineConductSheet: standing.onlineConductSheet === true'), 'standingFrom keeps the field (property in code)');
+  assert.ok(acc.includes('s.onlineConductSheet !== true'), 'dailyConductSheetWanted reads the field (property in code)');
+  // both carriers are reachable from the app entry, so the property is in the built bundle
+  const app = code('App.jsx');
+  assert.ok(/import \{[^}]*\bstandingFrom\b[^}]*\} from '\.\/utils\/meRefresh'/.test(app), 'App.jsx imports standingFrom');
+  assert.ok(app.includes('setStanding(standingFrom(body), masterId)'), 'App.jsx feeds standingFrom into the store');
+  assert.ok(acc.includes('!dailyConductSheetWanted(state)'), 'the store gate calls dailyConductSheetWanted');
 });

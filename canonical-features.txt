@@ -1782,3 +1782,7 @@ account-notice-card
 You have a message about your American Pub Poker account
 conduct-accept-sheet-online
 conduct_acceptance_required
+# Review fix R2-P3D-TOKEN: the daily-sheet gate's own field (a property name, minification-safe; in the bundle
+# through meRefresh standingFrom + accountNoticeStore dailyConductSheetWanted). A build without the B3-RP-1 gate
+# (d726c9a alone, whose daily sheet keys on the LIVE conductAcceptRequired) has no such property: deploy aborts.
+onlineConductSheet
