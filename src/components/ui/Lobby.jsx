@@ -2662,7 +2662,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
         {showBankrollGraph && <BankrollGraph onClose={() => setShowBankrollGraph(false)} />}
         {showAdminDashboard && <AdminDashboard onClose={() => setShowAdminDashboard(false)} />}
         {showExportData && <ExportData onClose={() => setShowExportData(false)} />}
-        {replayHand && <HandReplayViewer history={replayHand} onClose={() => setReplayHand(null)} />}
+        {replayHand && <HandReplayViewer history={replayHand} onClose={() => setReplayHand(null)} reportable />}
         {showHandQuiz && <HandQuiz onClose={() => setShowHandQuiz(false)} />}
         {showAdvancedAnalytics && <AdvancedAnalytics progress={progress} handLog={handLog} myName={playerName} onClose={() => setShowAdvancedAnalytics(false)} />}
         {/* 2026-10-09 (D3) — refusal handling passed in (see StakingMarketplace). */}

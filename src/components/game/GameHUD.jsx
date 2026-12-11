@@ -5992,7 +5992,7 @@ export default function GameHUD() {
           {/* 2026-10-23 review fix-up: while a qualifier table is open the
               replay shows a revealed hand's name only, no strength percent. */}
           {showReplay && (replayRecord || lastHandHistory) && (
-            <HandReplayViewer history={replayRecord || lastHandHistory} onClose={() => { setShowReplay(false); setReplayRecord(null); }} hideStrength={helpToolsOff || qualifierTableOpen} />
+            <HandReplayViewer history={replayRecord || lastHandHistory} onClose={() => { setShowReplay(false); setReplayRecord(null); }} hideStrength={helpToolsOff || qualifierTableOpen} reportable />
           )}
         </Suspense>
       </OverlayBoundary>

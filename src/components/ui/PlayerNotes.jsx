@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { playerKeyOf } from '../../utils/playerKeys';
 import { readPlayerNotes, writePlayerNotes, migratePlayerNote } from '../../services/playerNotesStorage';
+import { getReportConfig } from '../../services/reportPlayerService';
+import { reportEntryVisible, reportContextOf } from '../../utils/reportPlayer';
+import ReportPlayerSheet from './ReportPlayerSheet';
 
 // R3 (APPUI-P3-7) — no red: Shark is blue (tags are stored by id, so old notes follow).
 export const COLOR_TAGS = [
@@ -35,11 +38,28 @@ function saveNotesToStorage(notes) {
   writePlayerNotes(notes);
 }
 
-export default function PlayerNotes({ playerName, publicId = null, onClose }) {
+// 2026-12-11 (player discipline step 7, P7-SPEC.md section 7) - optional
+// `reportContext` {tableId, tournamentId, handNumber}: the table the seat was
+// tapped at (App snapshots it). "Report player" shows only when poker-server's
+// getReportConfig says enabled (ONLINE_REPORTS_ENABLED=1, signed in) AND the
+// seat has a real account's public id (never a bot) AND a table is known.
+export default function PlayerNotes({ playerName, publicId = null, onClose, reportContext = null }) {
   const [note, setNote] = useState('');
   const [selectedColor, setSelectedColor] = useState(null);
   const [saved, setSaved] = useState(false);
+  const [reportConfig, setReportConfig] = useState(null);
+  const [reportingId, setReportingId] = useState(null); // the publicId the sheet is open for
   const noteKey = playerKeyOf({ publicId, name: playerName });
+
+  useEffect(() => {
+    let live = true;
+    getReportConfig()
+      .then((cfg) => { if (live) setReportConfig(cfg); })
+      .catch(() => { /* hidden */ });
+    return () => { live = false; };
+  }, []);
+  const reportCtx = reportContextOf(reportContext);
+  const showReport = !!reportCtx && reportEntryVisible(reportConfig, { publicId });
 
   useEffect(() => {
     migratePlayerNote(playerName, publicId);
@@ -174,7 +194,30 @@ export default function PlayerNotes({ playerName, publicId = null, onClose }) {
             </button>
           )}
           {saved && <span style={{ color: '#4ADE80', fontSize: '0.8rem', marginLeft: 4 }}>Saved!</span>}
+          {showReport && (
+            <button
+              type="button"
+              className="report-player-button"
+              onClick={() => setReportingId(publicId)}
+              style={{
+                marginLeft: 'auto', padding: '8px 14px', borderRadius: '8px',
+                border: '1px solid #93C5FD', background: 'transparent',
+                color: '#93C5FD', fontSize: '0.85rem', cursor: 'pointer',
+              }}
+            >
+              Report player
+            </button>
+          )}
         </div>
+        {showReport && reportingId && reportingId === publicId && (
+          <ReportPlayerSheet
+            key={reportingId}
+            subject={{ publicId, name: playerName }}
+            reportContext={reportCtx}
+            sections={reportConfig.sections}
+            onClose={() => setReportingId(null)}
+          />
+        )}
       </div>
     </div>,
     document.body

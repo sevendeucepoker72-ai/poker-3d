@@ -1786,3 +1786,12 @@ conduct_acceptance_required
 # through meRefresh standingFrom + accountNoticeStore dailyConductSheetWanted). A build without the B3-RP-1 gate
 # (d726c9a alone, whose daily sheet keys on the LIVE conductAcceptRequired) has no such property: deploy aborts.
 onlineConductSheet
+# 2026-12-11 (player discipline step 7, reports; P7-SPEC.md section 7). Hidden unless poker-server's
+# getReportConfig ack says enabled (ONLINE_REPORTS_ENABLED=1 there, unset at ship; an older server never
+# answers, so nothing shows): "Report player" on a seat's PlayerNotes card (a real account's public id, never
+# a bot), "Report a player in this hand" on the player's OWN replays (GameHUD, Lobby; never a shared replay
+# link), both opening the ReportPlayerSheet portal (reportPlayer emit with ack; never queued). No texts.
+report-player-button
+replay-report-btn
+report-player-sheet
+Report a player in this hand

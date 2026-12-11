@@ -706,11 +706,20 @@ function App() {
   useEffect(() => {
     // ON-10 — the seat's { name, publicId } (a plain name from an older caller):
     // notes are keyed by the public id when the seat has one.
-    setOnOpenPlayerNotes((subject) => setNotesPlayer(
-      subject && typeof subject === 'object'
-        ? { name: subject.name, publicId: subject.publicId || null }
-        : (subject ? { name: subject, publicId: null } : null),
-    ));
+    // 2026-12-11 (player discipline step 7) — `report`: the table on screen when
+    // the seat was tapped (tableId / tournamentId / handNumber, snapshotted now)
+    // for PlayerNotes' "Report player" (shown only when poker-server says on).
+    setOnOpenPlayerNotes((subject) => {
+      const gs = useTableStore.getState().gameState;
+      const report = gs && typeof gs === 'object'
+        ? { tableId: gs.tableId ?? null, tournamentId: gs.tournamentId ?? null, handNumber: gs.handNumber ?? null }
+        : null;
+      setNotesPlayer(
+        subject && typeof subject === 'object'
+          ? { name: subject.name, publicId: subject.publicId || null, report }
+          : (subject ? { name: subject, publicId: null, report } : null),
+      );
+    });
     return () => setOnOpenPlayerNotes(null);
   }, []);
 
@@ -3820,6 +3829,7 @@ function App() {
           <PlayerNotes
             playerName={notesPlayer.name}
             publicId={notesPlayer.publicId}
+            reportContext={notesPlayer.report}
             onClose={() => setNotesPlayer(null)}
           />
         )}

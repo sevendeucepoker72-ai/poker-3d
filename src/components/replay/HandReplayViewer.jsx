@@ -3,6 +3,9 @@ import { SUIT_INDEX_TO_SYMBOL, SUIT_INDEX_TO_COLOR, serverRankDisplay } from '..
 import { evaluateHandStrength } from '../../utils/handStrength';
 import { buildReplaySteps } from './replaySteps';
 import { winnerHandText, autoActionNote } from '../../utils/handLog';
+import { getReportConfig } from '../../services/reportPlayerService';
+import { replaySubjects, reportContextOf } from '../../utils/reportPlayer';
+import ReportPlayerSheet from '../ui/ReportPlayerSheet';
 import './HandReplayViewer.css';
 
 /*
@@ -97,14 +100,45 @@ function generateHandSummary(history) {
 // from a QUALIFIER table (GameHUD's helpToolsOff), a revealed hand shows only
 // its name on each street, never the hand-strength percent (the same metric
 // the live hand pill no longer shows there). Lobby / shared replays unchanged.
-export default function HandReplayViewer({ history, onClose, hideStrength = false }) {
+//
+// 2026-12-11 (player discipline step 7, P7-SPEC.md section 7) - `reportable`
+// (default false): passed ONLY by the player's own replays (GameHUD, Lobby),
+// never by a shared replay link (App, no sign-in: that viewer was not
+// necessarily at the hand). "Report a player in this hand" shows only when
+// poker-server's getReportConfig says enabled (ONLINE_REPORTS_ENABLED=1) and
+// the record names its table and at least one OTHER real account (bots and
+// the viewer's own seat are left out). It opens a small picker of those
+// names, then ReportPlayerSheet with the record's table / tournament / hand.
+export default function HandReplayViewer({ history, onClose, hideStrength = false, reportable = false }) {
   const [currentStep, setCurrentStep] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [shareToast, setShareToast] = useState(false);
+  const [reportConfig, setReportConfig] = useState(null);
+  const [reportPicking, setReportPicking] = useState(false);
+  const [reportTarget, setReportTarget] = useState(null); // { subject, context } snapshotted at the pick
   const intervalRef = useRef(null);
 
   const steps = useMemo(() => buildReplaySteps(history), [history]);
+
+  useEffect(() => {
+    if (!reportable) return undefined;
+    let live = true;
+    getReportConfig()
+      .then((cfg) => { if (live) setReportConfig(cfg); })
+      .catch(() => { /* hidden */ });
+    return () => { live = false; };
+  }, [reportable]);
+  const reportSubjects = useMemo(() => (reportable ? replaySubjects(history) : []), [reportable, history]);
+  const showReport = reportable && !!reportConfig && reportConfig.enabled === true
+    && reportSubjects.length > 0 && !!reportContextOf(history);
+  const pickReportSubject = useCallback((subject) => {
+    setReportPicking(false);
+    setReportTarget({
+      subject,
+      context: reportContextOf({ tableId: history && history.tableId, tournamentId: history && history.tournamentId, handNumber: history && history.handNumber }),
+    });
+  }, [history]);
 
   const step = steps[currentStep] || steps[0];
 
@@ -201,7 +235,17 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
 
   return (
     <div className="replay-overlay" role="dialog" aria-label={`Hand replay #${history.handNumber ?? ''}`}>
-      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginBottom: '4px' }}>
+      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap', marginBottom: '4px' }}>
+        {showReport && (
+          <button
+            type="button"
+            className="replay-btn replay-report-btn"
+            onClick={() => setReportPicking((v) => !v)}
+            aria-expanded={reportPicking}
+          >
+            Report a player in this hand
+          </button>
+        )}
         <button className="replay-btn" onClick={handleShareHand} style={{ position: 'relative' }}>
           Share Hand
           {shareToast && (
@@ -225,6 +269,43 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
         </button>
         <button className="replay-close" onClick={onClose}>Close</button>
       </div>
+
+      {showReport && reportPicking && (
+        <div
+          className="replay-report-picker"
+          role="group"
+          aria-label="Report a player"
+          style={{
+            display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', maxWidth: 'min(92vw, 640px)',
+            margin: '0 0 8px', padding: '10px 12px', borderRadius: '10px', boxSizing: 'border-box',
+            background: 'linear-gradient(180deg, #0c1a44 0%, #081434 100%)', border: '1px solid #ffd24a',
+          }}
+        >
+          <span style={{ color: '#ffd24a', fontSize: '0.85rem', fontWeight: 700, marginRight: '4px' }}>Who</span>
+          {reportSubjects.map((s) => (
+            <button
+              key={s.publicId}
+              type="button"
+              className="replay-btn replay-report-pick"
+              onClick={() => pickReportSubject(s)}
+            >
+              {s.name}
+            </button>
+          ))}
+          <button type="button" className="replay-btn" onClick={() => setReportPicking(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {reportable && reportTarget && reportConfig && reportConfig.enabled === true && (
+        <ReportPlayerSheet
+          key={reportTarget.subject.publicId}
+          subject={reportTarget.subject}
+          reportContext={reportTarget.context}
+          sections={reportConfig.sections}
+          onClose={() => setReportTarget(null)}
+        />
+      )}
 
       <div className="replay-title">Hand Replay #{history.handNumber}</div>
 
