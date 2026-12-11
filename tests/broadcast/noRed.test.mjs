@@ -99,3 +99,29 @@ test('no red in any broadcast stylesheet or component', () => {
   }
   assert.deepEqual(hits, []);
 });
+
+// 2026-12-11 (player discipline step 5) — the .online refusal / account
+// prompts are blue / navy with gold too: the shared play-refusal notice (its
+// new "Details" link), the chat refusal toast, the lobby account card and the
+// Code of Conduct sheet.
+test('no red in the .online discipline notices (play refusal, chat refusal, account card, Code sheet)', () => {
+  const files = [
+    'src/components/ui/PlayRefusalNotice.jsx',
+    'src/components/ui/ChatRefusalNotice.jsx',
+    'src/components/ui/AccountNoticeCard.jsx',
+    'src/components/ui/OnlineConductSheet.jsx',
+  ].map((rel) => path.join(ROOT, rel));
+  const hits = [];
+  let colours = 0;
+  for (const f of files) {
+    assert.ok(fs.existsSync(f), path.relative(ROOT, f));
+    const src = stripComments(fs.readFileSync(f, 'utf8'));
+    const found = colorsIn(src);
+    colours += found.length;
+    for (const col of found) {
+      if (isRedColor(col)) hits.push(`${path.relative(ROOT, f)}: ${col.text}`);
+    }
+  }
+  assert.ok(colours > 10, 'the scan saw the files\' colours');
+  assert.deepEqual(hits, []);
+});

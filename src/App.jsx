@@ -18,6 +18,14 @@ import {
   startAccountSignIn, GUEST_DISABLED,
 } from './services/playRefusal';
 import PlayRefusalNotice from './components/ui/PlayRefusalNotice';
+// 2026-12-11 (discipline step 5) — chat refusals ('chat_restricted'), the
+// account-notice card and the Code of Conduct sheet. Each shows only when the
+// server / master sends its field: an older one shows today's screens.
+import { reportChatRefusal } from './services/chatRefusal';
+import ChatRefusalNotice from './components/ui/ChatRefusalNotice';
+import AccountNoticeCard from './components/ui/AccountNoticeCard';
+import OnlineConductSheet from './components/ui/OnlineConductSheet';
+import { useAccountNoticeStore } from './store/accountNoticeStore';
 import { reauthSocket, fenceDroppedSignIn } from './services/socketReauth';
 // 2026-10-09 — resumable ticket sessions (R1), guest carry-over (R2) and
 // "Create a free account" (R3).
@@ -177,7 +185,7 @@ class ErrorBoundary extends Component {
 import { useProgressStore, dailyLoginClaimable } from './store/progressStore';
 import { noteFriendRequestCountFrame, noteFriendsListForBadge } from './store/friendRequestStore';
 import { displayNameProblem, requestDisplayName } from './utils/displayNameRules';
-import { masterIdForMe, meRequestInit, mePatchFrom } from './utils/meRefresh';
+import { masterIdForMe, meRequestInit, mePatchFrom, standingFrom } from './utils/meRefresh';
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import { profileReturnPath } from './utils/profileTarget';
 import { profileNamePatch } from './utils/staffRename';
@@ -724,7 +732,12 @@ function App() {
   // these exact tags.
   useEffect(() => {
     const userId = useGameStore.getState().userId;
-    if (!isLoggedIn || !userId) return;
+    if (!isLoggedIn || !userId) {
+      // 2026-12-11 (discipline step 5) — signed out: no account card / Code
+      // sheet of the previous account stays up.
+      try { useAccountNoticeStore.getState().clear(); } catch { /* best-effort */ }
+      return;
+    }
 
     // Async import to avoid pulling sessionLifecycle into the App
     // bundle's eager chunk; it's a tiny module but the dynamic import
@@ -750,7 +763,12 @@ function App() {
           masterId = masterIdForMe(oidcSubject(bearer));
         } catch { masterId = null; }
         const init = masterId ? meRequestInit(bearer) : null;
-        if (!masterId || !init) return;
+        if (!masterId || !init) {
+          // 2026-12-11 (step 5) — no own bearer: no account card / daily Code
+          // sheet (a refusal-opened sheet stays; it says where to accept).
+          try { useAccountNoticeStore.getState().setStanding(null, null); } catch { /* best-effort */ }
+          return;
+        }
         // ON-14 — sent WITH this tab's own bearer (a JWT access token, else
         // the JWT id_token; a ticket tab only its own account's): with
         // REQUIRE_AUTH_ENFORCE=1 the master API refuses an anonymous /me, so
@@ -766,6 +784,13 @@ function App() {
         if (cancelled || !resp.ok) return;
         const body = await resp.json().catch(() => null);
         const patch = mePatchFrom(body);
+        // 2026-12-11 (discipline step 5, P5-SPEC.md item 11) — the SELF answer's
+        // `standing` (discipline step 2): ONLY {unreadCount, latestTitle,
+        // conductAcceptRequired, conductVersion} are kept (standingFrom), for the
+        // account-notice card and the Code of Conduct sheet (memory only).
+        // Handed over before the roles early-return below: a body with no
+        // roles / VIP change still carries it. No `standing` = nothing shown.
+        try { useAccountNoticeStore.getState().setStanding(standingFrom(body), masterId); } catch { /* best-effort */ }
         if (!Object.keys(patch).length) return;
 
         const before = useGameStore.getState();
@@ -1220,6 +1245,11 @@ function App() {
       // tools are hidden there): quiet, never a toast or a console error.
       if (isHelpToolsOffRefusal(err)) return;
       handleLeftTableRefusal(err);
+      // 2026-12-11 (discipline step 5) — club chat / table chat / coach whisper
+      // refused 'chat_restricted': the shared ChatRefusalNotice says so (once;
+      // reportPlayRefusal also answers true for it, so the screens' own error
+      // listeners never repeat it).
+      if (reportChatRefusal(err)) return;
       if (reportPlayRefusal(err)) return;
       console.error('Server error:', err);
     });
@@ -3729,6 +3759,7 @@ function App() {
         {/* Round 6 — the customizer's "Return to tournament" refused by the
             C5 play gate (player_suspended / login_required) says so HERE. */}
         <PlayRefusalNotice />
+        <ChatRefusalNotice />
         <AchievementPopup />
         <LevelUpPopup />
         <KeyboardShortcuts />
@@ -3742,6 +3773,7 @@ function App() {
       <Suspense fallback={<ChunkLoader />}>
         <CareerMode />
         <PlayRefusalNotice />
+        <ChatRefusalNotice />
         <AchievementPopup />
         <LevelUpPopup />
         <KeyboardShortcuts />
@@ -3773,6 +3805,8 @@ function App() {
         {/* 2026-10-07 — server play refusals (rebuy, career start, extra
             table, club challenge) shown verbatim; see services/playRefusal. */}
         <PlayRefusalNotice />
+        {/* 2026-12-11 (step 5) — table chat / coach whisper refusals land here. */}
+        <ChatRefusalNotice />
         <AchievementPopup />
         <LevelUpPopup />
         <MissionsPanel />
@@ -3922,6 +3956,13 @@ function App() {
       {/* 2026-10-07 — server play refusals (suspended / no account) from any
           lobby path, shown verbatim with the sign-in action when needed. */}
       <PlayRefusalNotice />
+      {/* 2026-12-11 (discipline step 5) — club chat refusals land here; the
+          account-notice card and the Code of Conduct sheet are LOBBY ONLY
+          (never over a live table), each shown only when the master's /me
+          `standing` or a poker-server refusal asks for it. */}
+      <ChatRefusalNotice />
+      <AccountNoticeCard />
+      <OnlineConductSheet />
       {/* 2026-10-10 (S2) — "Return to tournament" while the player is away
           from a LIVE tournament seat (kept in play, absent). */}
       <TournamentReturnBanner />

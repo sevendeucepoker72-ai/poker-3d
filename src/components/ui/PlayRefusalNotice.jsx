@@ -14,6 +14,12 @@ import CreateAccountLink from './CreateAccountLink';
  * same OIDC redirect as the login screen's button, and (2026-10-09, contract
  * R3) "Create a free account" for a player who has none yet — in-app-browser
  * guarded the same way.
+ *
+ * 2026-12-11 (discipline step 5) — a refusal that carries the whitelisted
+ * `detailsUrl` (the player's own standing page) gets a gold "Details" link
+ * (className play-refusal-details, new tab). A Code of Conduct refusal never
+ * reaches this notice (it opens OnlineConductSheet), and a chat refusal has
+ * its own ChatRefusalNotice.
  */
 export default function PlayRefusalNotice() {
   const refusal = usePlayRefusalStore((s) => s.refusal);
@@ -66,6 +72,23 @@ function RefusalCard({ refusal, onDismiss }) {
       <div style={{ color: '#ffd24a', fontWeight: 700, fontSize: 15, lineHeight: 1.4 }}>
         {refusal.message}
       </div>
+
+      {/* 2026-12-11 (discipline step 5) — the server's link to the player's
+          own standing page (whitelisted in services/playRefusal.js; an older
+          server never sends one, so nothing changes for it). */}
+      {refusal.detailsUrl && (
+        <div style={{ marginTop: 8 }}>
+          <a
+            className="play-refusal-details"
+            href={refusal.detailsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: '#ffd24a', fontSize: 13.5, fontWeight: 700, textDecoration: 'underline' }}
+          >
+            Details
+          </a>
+        </div>
+      )}
 
       {/* Same in-app-browser guard (and wording) as LoginScreen's Sign In. */}
       {needsSignIn && inApp.inApp && (

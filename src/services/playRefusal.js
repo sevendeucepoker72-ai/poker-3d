@@ -38,11 +38,31 @@
  * token if needed, re-run oauthLogin — and replays the attempt ONCE (the
  * replay recorded by notePlayAttempt / runPlayFlow at the emit site). Only if
  * that fails, or the replay is refused again, is the Sign In notice shown.
+ *
+ * 2026-12-11 (discipline step 5, P5-SPEC.md items 10 + 11; every line below is
+ * gated on a field an older server never sends, so any mix of versions shows
+ * today's screens):
+ *   - A refusal may carry `detailsUrl`. It is kept ONLY when it is exactly
+ *     'https://americanpub.poker/standing' (chatRefusal.refusalDetailsUrl);
+ *     PlayRefusalNotice then shows a gold "Details" link under the sentence.
+ *     The prize-event refusal (a bar-games suspension blocks .online
+ *     qualifiers and the Online League) keeps code player_suspended with the
+ *     server's own sentence.
+ *   - 'conduct_acceptance_required' (qualifierRegistrationResult, only while
+ *     poker-server's ONLINE_CONDUCT_ENFORCE=1) opens the Code of Conduct sheet
+ *     (store/accountNoticeStore.js) INSTEAD of the refusal notice.
+ *   - 'chat_restricted' (socket 'error' on club chat, table chat, coach
+ *     whisper) is shown once by the shared ChatRefusalNotice
+ *     (services/chatRefusal.js), never by a screen's own error line or toast:
+ *     every caller that hands a frame to reportPlayRefusal gets `true` for it.
+ *     isPlayRefusal / playRefusalCode do NOT include these two codes.
  */
 import { usePlayRefusalStore } from '../store/playRefusalStore';
 import { startLogin } from './authService';
 import { recoverSignedInSocket, hasSignedInAccountSession } from './socketReauth';
 import { notePlayAttempt, runPlayFlow, takeRecentPlayAttempt, playAttemptSeq } from './playAttempt';
+import { isChatRefusal, reportChatRefusal, refusalDetailsUrl } from './chatRefusal';
+import { isConductRefusal, reportConductRefusal } from '../store/accountNoticeStore';
 
 export const PLAYER_SUSPENDED = 'player_suspended';
 export const LOGIN_REQUIRED = 'login_required';
@@ -117,9 +137,9 @@ let _lastRecoveryAt = 0;
 // 'error' handler plus the screen's own). Handle each frame once.
 const _handledFrames = new WeakSet();
 
-function showRefusal(code, message) {
+function showRefusal(code, message, detailsUrl = null) {
   try {
-    usePlayRefusalStore.getState().show({ code, message, at: Date.now() });
+    usePlayRefusalStore.getState().show({ code, message, detailsUrl: detailsUrl || null, at: Date.now() });
   } catch { /* the caller still knows it was a refusal */ }
 }
 
@@ -159,7 +179,7 @@ function replayLastAttempt() {
 // refusal swallowed).
 const RECOVERY_TIMEOUT_MS = 20_000;
 
-function recoverThenReplay(code, message) {
+function recoverThenReplay(code, message, detailsUrl = null) {
   _recovering = true;
   // warn, not info: this path only runs when a signed-in tab's socket was
   // found signed out — worth seeing in a support console capture.
@@ -183,7 +203,7 @@ function recoverThenReplay(code, message) {
         return;
       }
       try { console.warn('[play-refusal] recovery failed', r?.reason); } catch { /* ignore */ }
-      showRefusal(code, message);
+      showRefusal(code, message, detailsUrl);
     });
 }
 
@@ -198,12 +218,23 @@ function recoverThenReplay(code, message) {
  * recovered silently first and the attempt replayed once (see above).
  */
 export function reportPlayRefusal(frame) {
+  // 2026-12-11 (step 5) — a chat refusal is shown once by ChatRefusalNotice;
+  // the caller (a screen's 'error' listener) must not repeat it.
+  if (isChatRefusal(frame)) return reportChatRefusal(frame);
+  // 2026-12-11 (step 5) — a Code of Conduct refusal opens the Code sheet
+  // instead of the refusal notice (once per frame).
+  if (isConductRefusal(frame)) {
+    if (_handledFrames.has(frame)) return true;
+    _handledFrames.add(frame);
+    return reportConductRefusal(frame);
+  }
   const code = playRefusalCode(frame);
   if (!code) return false;
   if (_handledFrames.has(frame)) return true;
   _handledFrames.add(frame);
   try { console.warn('[play-refusal]', code); } catch { /* ignore */ }
   const message = playRefusalText(frame);
+  const detailsUrl = refusalDetailsUrl(frame);
 
   if (code === LOGIN_REQUIRED) {
     // A recovery is already running: this is the same tap (or a double tap)
@@ -212,11 +243,11 @@ export function reportPlayRefusal(frame) {
     if (_recovering) return true;
     const recentlyRecovered = Date.now() - _lastRecoveryAt < RECOVERY_COOLDOWN_MS;
     if (!recentlyRecovered && hasSignedInAccountSession()) {
-      recoverThenReplay(code, message);
+      recoverThenReplay(code, message, detailsUrl);
       return true;
     }
   }
-  showRefusal(code, message);
+  showRefusal(code, message, detailsUrl);
   return true;
 }
 

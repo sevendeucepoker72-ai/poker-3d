@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { getSocket } from '../../services/socketService';
 import { reportPlayRefusal, notePlayAttempt } from '../../services/playRefusal';
+import { reportChatRefusal } from '../../services/chatRefusal';
 import { useGameStore } from '../../store/gameStore';
 import './ClubsPanel.css';
 
@@ -394,6 +395,11 @@ export default function ClubsPanel({ onClose, onJoinTable = null }) {
     };
 
     const onError = (data) => {
+      // 2026-12-11 (discipline step 5) — club chat refused 'chat_restricted'
+      // (the player's chat is turned off): the shared ChatRefusalNotice shows
+      // it once; not repeated in the panel's error line, and nothing else the
+      // panel is waiting for is ended by it.
+      if (reportChatRefusal(data)) { setError(''); return; }
       setLoading(false);
       setClubTourneyPending(null);
       // 2026-10-07 — play refusals (suspended / no account) are shown by the

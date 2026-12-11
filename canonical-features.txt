@@ -1763,3 +1763,19 @@ Hand-for-hand: waiting for the other tables to finish their hand
 # true on the list item and every lobby push; a raw API until): neither "extended" nor "reopened".
 lateRegShortened
 Late entry open until
+# 2026-12-11 (player discipline step 5, scopes; P5-SPEC.md item 11). Every line is gated on a field an older
+# poker-server / master never sends, so any mix of versions shows today's screens:
+#  - a refusal's detailsUrl (only https://americanpub.poker/standing) adds a gold "Details" link to the
+#    shared PlayRefusalNotice (the prize-event refusal of a bar-games suspension keeps code player_suspended);
+#  - socket 'error' {code:'chat_restricted'} (club chat, table chat, coach whisper) shows the shared
+#    ChatRefusalNotice, mounted next to every PlayRefusalNotice (customizer, career, table, lobby);
+#  - the master's SELF /me standing (unread notices, Code acceptance) drives the lobby account card and the
+#    Code of Conduct sheet (POST /conduct/accept channel 'online', this tab's own bearer), and a
+#    'conduct_acceptance_required' refusal (ONLINE_CONDUCT_ENFORCE=1 on poker-server) opens that sheet.
+play-refusal-details
+chat-refusal-notice
+chat_restricted
+account-notice-card
+You have a message about your American Pub Poker account
+conduct-accept-sheet-online
+conduct_acceptance_required
