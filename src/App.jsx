@@ -786,8 +786,12 @@ function App() {
         const patch = mePatchFrom(body);
         // 2026-12-11 (discipline step 5, P5-SPEC.md item 11) — the SELF answer's
         // `standing` (discipline step 2): ONLY {unreadCount, latestTitle,
-        // conductAcceptRequired, conductVersion} are kept (standingFrom), for the
-        // account-notice card and the Code of Conduct sheet (memory only).
+        // conductAcceptRequired, conductVersion, onlineConductSheet} are kept
+        // (standingFrom), for the account-notice card and the Code of Conduct
+        // sheet (memory only). The DAILY sheet opens only on the step-5
+        // master's onlineConductSheet === true (its ONLINE_CONDUCT_SHEET switch,
+        // unset until the owner approves the wording), never on the LIVE
+        // conductAcceptRequired alone (store/accountNoticeStore.js).
         // Handed over before the roles early-return below: a body with no
         // roles / VIP change still carries it. No `standing` = nothing shown.
         try { useAccountNoticeStore.getState().setStanding(standingFrom(body), masterId); } catch { /* best-effort */ }

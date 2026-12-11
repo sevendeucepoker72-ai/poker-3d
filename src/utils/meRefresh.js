@@ -44,11 +44,20 @@ export function mePatchFrom(body) {
 // 2026-12-11 (discipline step 5, P5-SPEC.md item 11). The master's SELF /me
 // answer has carried `standing` since discipline step 2 (LIVE): {unreadNotices:
 // {count, latestTitle, latestNoticeId}, conductAcceptRequired, conductVersion,
-// dealerPaused, cardWanted}. .online keeps ONLY four values from it, for the
+// dealerPaused, cardWanted}. .online keeps ONLY five values from it, for the
 // account card ("You have a message about your American Pub Poker account")
 // and the Code of Conduct sheet (store/accountNoticeStore.js, memory only).
 // Nothing else from the SELF body is read here (never email, phone, a
 // suspension, a notice id or a reason).
+//
+// Review fix (2026-12-11, B3-RP-1): conductAcceptRequired is LIVE since step 2
+// (true for every account that has not accepted the published Code), so it
+// cannot open the daily .online sheet by itself. The daily sheet waits for
+// `standing.onlineConductSheet === true`, which only the step-5 master sends,
+// and only while its ONLINE_CONDUCT_SHEET=1 (ships unset, turned on after the
+// owner approves the sheet wording) for an account that has accepted NO
+// version yet (a first-time ask; re-asks after a new Code stay on the player
+// app). Missing (an older master, the switch off) = no daily sheet.
 
 const MAX_NOTICE_TITLE = 120;
 
@@ -58,14 +67,18 @@ export function conductVersionOf(v) {
 }
 
 /**
- * `{unreadCount, latestTitle, conductAcceptRequired, conductVersion}` from a
- * /me answer body (`{data}` or the user object), or null when it carries no
- * `standing` object (an older master, a failed standing read, another shape).
+ * `{unreadCount, latestTitle, conductAcceptRequired, conductVersion,
+ * onlineConductSheet}` from a /me answer body (`{data}` or the user object), or
+ * null when it carries no `standing` object (an older master, a failed
+ * standing read, another shape).
  *   unreadCount            standing.unreadNotices.count (a number >= 0, else 0)
  *   latestTitle            standing.unreadNotices.latestTitle (a string, trimmed,
  *                          at most 120 characters, else null)
  *   conductAcceptRequired  standing.conductAcceptRequired (a boolean, else false)
  *   conductVersion         standing.conductVersion (a positive integer, else null)
+ *   onlineConductSheet     standing.onlineConductSheet (true only when it is
+ *                          exactly true, else false): the master's go-ahead for
+ *                          the DAILY .online Code sheet (see above)
  */
 export function standingFrom(body) {
   const user = body && typeof body === 'object' ? (body.data && typeof body.data === 'object' ? body.data : body) : null;
@@ -81,6 +94,7 @@ export function standingFrom(body) {
     latestTitle: title || null,
     conductAcceptRequired: standing.conductAcceptRequired === true,
     conductVersion: conductVersionOf(standing.conductVersion),
+    onlineConductSheet: standing.onlineConductSheet === true,
   };
 }
 

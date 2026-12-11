@@ -1763,14 +1763,17 @@ Hand-for-hand: waiting for the other tables to finish their hand
 # true on the list item and every lobby push; a raw API until): neither "extended" nor "reopened".
 lateRegShortened
 Late entry open until
-# 2026-12-11 (player discipline step 5, scopes; P5-SPEC.md item 11). Every line is gated on a field an older
-# poker-server / master never sends, so any mix of versions shows today's screens:
+# 2026-12-11 (player discipline step 5, scopes; P5-SPEC.md item 11). Each line waits for a field an older
+# poker-server / master never sends, or a switch that ships off:
 #  - a refusal's detailsUrl (only https://americanpub.poker/standing) adds a gold "Details" link to the
 #    shared PlayRefusalNotice (the prize-event refusal of a bar-games suspension keeps code player_suspended);
 #  - socket 'error' {code:'chat_restricted'} (club chat, table chat, coach whisper) shows the shared
 #    ChatRefusalNotice, mounted next to every PlayRefusalNotice (customizer, career, table, lobby);
-#  - the master's SELF /me standing (unread notices, Code acceptance) drives the lobby account card and the
-#    Code of Conduct sheet (POST /conduct/accept channel 'online', this tab's own bearer), and a
+#  - the master's SELF /me standing drives the lobby account card (unread notices: only while the master's
+#    DISCIPLINE_NOTICES_ENABLED=1) and the daily Code of Conduct sheet. Review fix B3-RP-1: the daily sheet
+#    opens ONLY on standing.onlineConductSheet === true (step-5 master, its ONLINE_CONDUCT_SHEET=1, unset until
+#    the owner approves the sheet wording; a first-time ask only), never on the LIVE conductAcceptRequired
+#    alone. Accept = POST /conduct/accept channel 'online', this tab's own bearer. A
 #    'conduct_acceptance_required' refusal (ONLINE_CONDUCT_ENFORCE=1 on poker-server) opens that sheet.
 play-refusal-details
 chat-refusal-notice

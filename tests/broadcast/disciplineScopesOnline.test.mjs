@@ -2,9 +2,12 @@
 // client half: a refusal's whitelisted detailsUrl ("Details" link), chat refusals
 // ('chat_restricted', ChatRefusalNotice next to every PlayRefusalNotice), the
 // lobby account-notice card and the Code of Conduct sheet fed by the master's
-// SELF /me `standing` (only four values kept), and the 'conduct_acceptance_required'
-// refusal that opens that sheet. Every new line is gated on a field an older
-// poker-server / master never sends.
+// SELF /me `standing` (only five values kept), and the 'conduct_acceptance_required'
+// refusal that opens that sheet. Every new line waits for a field an older
+// poker-server / master never sends, or a switch that ships off: review fix
+// B3-RP-1 - the DAILY sheet opens only on the step-5 master's
+// standing.onlineConductSheet === true (ONLINE_CONDUCT_SHEET=1), never on the
+// LIVE (step 2) conductAcceptRequired alone.
 // node:test, no new dependency; loads the REAL pure modules + static guards.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,20 +47,32 @@ const reset = () => store().clear();
 
 // ── standingFrom ──────────────────────────────────────────────────────────
 
-test('standingFrom: keeps ONLY the four standing values (never PII, ids or other fields)', () => {
+test('standingFrom: keeps ONLY the five standing values (never PII, ids or other fields)', () => {
   const body = { success: true, data: {
     id: UID_A, email: 'x@example.invalid', phone: '5550000000', gamesSuspended: true,
     gamesSuspendedMessage: 'not read here', roles: ['player'],
     standing: {
       unreadNotices: { count: 2, latestTitle: '  You have a warning  ', latestNoticeId: 'n-123' },
       conductAcceptRequired: true, conductVersion: 3, dealerPaused: true, cardWanted: true,
+      onlineConductSheet: true,
     },
   } };
   const s = ME.standingFrom(body);
-  assert.deepEqual(s, { unreadCount: 2, latestTitle: 'You have a warning', conductAcceptRequired: true, conductVersion: 3 });
-  assert.deepEqual(Object.keys(s).sort(), ['conductAcceptRequired', 'conductVersion', 'latestTitle', 'unreadCount']);
+  assert.deepEqual(s, { unreadCount: 2, latestTitle: 'You have a warning', conductAcceptRequired: true, conductVersion: 3, onlineConductSheet: true });
+  assert.deepEqual(Object.keys(s).sort(), ['conductAcceptRequired', 'conductVersion', 'latestTitle', 'onlineConductSheet', 'unreadCount']);
   // the user object itself (no {data} wrapper) works too
   assert.deepEqual(ME.standingFrom(body.data), s);
+});
+
+test('standingFrom: onlineConductSheet is true ONLY when the master sends exactly true (missing = false)', () => {
+  // the LIVE step-2 master's SELF standing: no onlineConductSheet field at all
+  const live = ME.standingFrom({ data: { standing: { unreadNotices: { count: 0 }, conductAcceptRequired: true, conductVersion: 1 } } });
+  assert.equal(live.onlineConductSheet, false);
+  assert.equal(live.conductAcceptRequired, true);
+  for (const v of [false, 'true', 1, 'yes', null, {}, [true]]) {
+    assert.equal(ME.standingFrom({ standing: { onlineConductSheet: v } }).onlineConductSheet, false, String(v));
+  }
+  assert.equal(ME.standingFrom({ standing: { onlineConductSheet: true } }).onlineConductSheet, true);
 });
 
 test('standingFrom: wrong types fall back; no standing object = null', () => {
@@ -65,10 +80,10 @@ test('standingFrom: wrong types fall back; no standing object = null', () => {
   assert.equal(ME.standingFrom({ data: { roles: [] } }), null, 'an older master: no standing');
   assert.equal(ME.standingFrom({ standing: 'yes' }), null);
   assert.equal(ME.standingFrom({ standing: [1] }), null);
-  assert.deepEqual(ME.standingFrom({ standing: {} }), { unreadCount: 0, latestTitle: null, conductAcceptRequired: false, conductVersion: null });
+  assert.deepEqual(ME.standingFrom({ standing: {} }), { unreadCount: 0, latestTitle: null, conductAcceptRequired: false, conductVersion: null, onlineConductSheet: false });
   assert.deepEqual(
     ME.standingFrom({ standing: { unreadNotices: { count: '3', latestTitle: 7 }, conductAcceptRequired: 'true', conductVersion: 1.5 } }),
-    { unreadCount: 0, latestTitle: null, conductAcceptRequired: false, conductVersion: null },
+    { unreadCount: 0, latestTitle: null, conductAcceptRequired: false, conductVersion: null, onlineConductSheet: false },
   );
   assert.equal(ME.standingFrom({ standing: { unreadNotices: { count: -4 } } }).unreadCount, 0);
   assert.equal(ME.standingFrom({ standing: { unreadNotices: { count: Number.NaN } } }).unreadCount, 0);
@@ -186,12 +201,56 @@ test('account card: shown while unread notices > 0, put away for the page load b
   reset();
 });
 
-test('daily Code sheet: once a Denver day per account, only while the Code is required; the card goes first', () => {
+test('B3-RP-1: the LIVE step-2 /me (conductAcceptRequired true, no onlineConductSheet) never opens the daily sheet', () => {
   reset();
   const storage = fakeStorage();
-  const required = { unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 2 };
+  // exactly what the live master (e11265dd) sends an account that has not accepted Code v1
+  const liveBody = { success: true, data: { roles: ['player'], standing: {
+    unreadNotices: { count: 0, latestTitle: null, latestNoticeId: null },
+    conductAcceptRequired: true, conductVersion: 1, dealerPaused: false, cardWanted: false,
+  } } };
+  for (const now of [DAY1, DAY1 + 3600 * 1000, DAY2, DAY2 + 24 * 3600 * 1000]) {
+    store().setStanding(ME.standingFrom(liveBody), UID_A, { storage, now });
+    assert.equal(store().sheet, null, `no daily sheet at ${now}`);
+  }
+  assert.equal(ACC.conductStillRequired(store()), true, 'the Code is still required ...');
+  assert.equal(ACC.dailyConductSheetWanted(store()), false, '... but the master did not ask for the .online sheet');
+  assert.equal(storage.getItem(ACC.CONDUCT_SHEET_DAY_KEY), null, 'no day marker written');
+  // putting a card away does not open it either
+  store().setStanding({ ...ME.standingFrom(liveBody), unreadCount: 1, latestTitle: 'Msg' }, UID_A, { storage, now: DAY2 });
+  store().dismissCard({ storage, now: DAY2 });
+  assert.equal(store().sheet, null);
+  // the switch off on a step-5 master: onlineConductSheet false
+  store().setStanding({ unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 1, onlineConductSheet: false }, UID_B, { storage, now: DAY2 });
+  assert.equal(store().sheet, null);
+  reset();
+});
+
+test('missed-spec-owner-a: a re-ask after a new Code (master onlineConductSheet false) opens no daily sheet; a refusal still does', () => {
+  reset();
+  const storage = fakeStorage();
+  // a v1 accepter after v2 is published: required again, but not a first-time ask
+  const reask = { unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 2, onlineConductSheet: false };
+  store().setStanding(reask, UID_A, { storage, now: DAY1 });
+  assert.equal(store().sheet, null, 'the player app handles re-asks');
+  store().setStanding(reask, UID_A, { storage, now: DAY2 });
+  assert.equal(store().sheet, null);
+  // the refusal path (poker-server ONLINE_CONDUCT_ENFORCE=1) is unchanged
+  assert.equal(ACC.reportConductRefusal({ code: 'conduct_acceptance_required', error: 'Accept first.', conductVersion: 2 }), true);
+  assert.equal(store().sheet && store().sheet.source, 'refusal');
+  assert.equal(store().sheet.conductVersion, 2);
+  reset();
+});
+
+test('daily Code sheet: once a Denver day per account, only while the master asks for it; the card goes first', () => {
+  reset();
+  const storage = fakeStorage();
+  const required = { unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 2, onlineConductSheet: true };
   store().setStanding({ ...required, conductAcceptRequired: false }, UID_A, { storage, now: DAY1 });
   assert.equal(store().sheet, null, 'accepted: no sheet');
+  store().setStanding({ ...required, onlineConductSheet: false }, UID_A, { storage, now: DAY1 });
+  assert.equal(store().sheet, null, 'switch off: no sheet');
+  assert.equal(storage.getItem(ACC.CONDUCT_SHEET_DAY_KEY), null, 'and no day marker');
 
   store().setStanding(required, UID_A, { storage, now: DAY1 });
   assert.equal(store().sheet.source, 'daily');
@@ -237,7 +296,7 @@ test('dailyConductSheetDue / conductSheetDayValue: per day and per account, junk
 test('a Code refusal opens the sheet at once with the server sentence; it counts as today reminder', () => {
   reset();
   const storage = fakeStorage();
-  store().setStanding({ unreadCount: 1, latestTitle: 'Msg', conductAcceptRequired: true, conductVersion: 1 }, UID_A, { storage, now: DAY1 });
+  store().setStanding({ unreadCount: 1, latestTitle: 'Msg', conductAcceptRequired: true, conductVersion: 1, onlineConductSheet: true }, UID_A, { storage, now: DAY1 });
   assert.equal(ACC.accountCardVisible(store()), true);
   assert.equal(ACC.reportConductRefusal({ code: 'player_suspended', error: 'x' }), false);
   assert.equal(ACC.reportConductRefusal(null), false);
@@ -264,7 +323,7 @@ test('a Code refusal opens the sheet at once with the server sentence; it counts
   store().openConductSheetForRefusal({ message: 'Accept first.', conductVersion: 1 }, { storage: marked, now: DAY1 });
   assert.deepEqual(JSON.parse(marked.getItem(ACC.CONDUCT_SHEET_DAY_KEY)), { day: '2026-12-11', who: 'aaaaaaaa' });
   store().closeSheet();
-  store().setStanding({ unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 1 }, UID_A, { storage: marked, now: DAY1 });
+  store().setStanding({ unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 1, onlineConductSheet: true }, UID_A, { storage: marked, now: DAY1 });
   assert.equal(store().sheet, null, 'no second (daily) sheet the same day');
   assert.deepEqual(ACC.conductRefusalSheet({ code: 'conduct_acceptance_required' }),
     { message: ACC.CONDUCT_REFUSAL_FALLBACK_TEXT, conductVersion: null });
@@ -275,7 +334,7 @@ test('a Code refusal opens the sheet at once with the server sentence; it counts
 test('accepting: the standing stops asking at once, and an older /me answer never re-asks', () => {
   reset();
   const storage = fakeStorage();
-  const required = { unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 2 };
+  const required = { unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 2, onlineConductSheet: true };
   store().setStanding(required, UID_A, { storage, now: DAY1 });
   assert.equal(store().sheet.source, 'daily');
   store().markConductAccepted(2);
@@ -285,16 +344,20 @@ test('accepting: the standing stops asking at once, and an older /me answer neve
   // a /me answer that left before the accept landed, the next day
   store().setStanding(required, UID_A, { storage, now: DAY2 });
   assert.equal(store().sheet, null);
-  // a NEWER version (a re-ask) asks again
+  // a NEWER version after an accept on this page is a re-ask: no DAILY .online
+  // sheet, even if a stale answer still says onlineConductSheet (the player app
+  // handles re-asks; missed-spec-owner-a). A refusal would still open it.
   store().setStanding({ ...required, conductVersion: 3 }, UID_A, { storage, now: DAY2 + 24 * 3600 * 1000 });
-  assert.equal(store().sheet && store().sheet.conductVersion, 3);
+  assert.equal(ACC.conductStillRequired(store()), true);
+  assert.equal(ACC.dailyConductSheetWanted(store()), false);
+  assert.equal(store().sheet, null);
   reset();
 });
 
 test('another account in the tab closes the previous account sheet; sign-out clears all', () => {
   reset();
   const storage = fakeStorage();
-  store().setStanding({ unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 1 }, UID_A, { storage, now: DAY1 });
+  store().setStanding({ unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 1, onlineConductSheet: true }, UID_A, { storage, now: DAY1 });
   assert.ok(store().sheet);
   store().setStanding({ unreadCount: 0, latestTitle: null, conductAcceptRequired: false, conductVersion: 1 }, UID_B, { storage, now: DAY1 });
   assert.equal(store().sheet, null);
@@ -310,7 +373,48 @@ test('another account in the tab closes the previous account sheet; sign-out cle
   reset();
 });
 
+test('P3D-B3-4: losing the own bearer (setStanding(null, null)) keeps a refusal sheet, closes a daily one', () => {
+  reset();
+  const storage = fakeStorage();
+  const required = { unreadCount: 0, latestTitle: null, conductAcceptRequired: true, conductVersion: 1, onlineConductSheet: true };
+  // the tab's /me ran with its own bearer (owner set), then a refusal opened the sheet
+  store().setStanding({ ...required, onlineConductSheet: false }, UID_A, { storage, now: DAY1 });
+  assert.equal(store().sheet, null);
+  ACC.reportConductRefusal({ code: 'conduct_acceptance_required', error: 'Accept first.', conductVersion: 1 });
+  const refusal = store().sheet;
+  assert.equal(refusal && refusal.source, 'refusal');
+  // the next resume finds no bearer of its own (App.jsx: setStanding(null, null))
+  store().setStanding(null, null, { storage, now: DAY1 });
+  assert.equal(store().sheet, refusal, 'the refusal sheet stays (it says where to accept)');
+  assert.equal(store().owner, null);
+  assert.equal(store().standing, null);
+  store().closeSheet();
+  // a DAILY sheet goes with the bearer
+  reset();
+  store().setStanding(required, UID_A, { storage: fakeStorage(), now: DAY1 });
+  assert.equal(store().sheet && store().sheet.source, 'daily');
+  store().setStanding(null, null, { storage, now: DAY1 });
+  assert.equal(store().sheet, null);
+  // another ACCOUNT still closes a refusal sheet (unchanged)
+  reset();
+  store().setStanding({ ...required, onlineConductSheet: false }, UID_A, { storage: fakeStorage(), now: DAY1 });
+  ACC.reportConductRefusal({ code: 'conduct_acceptance_required', error: 'Accept first.' });
+  store().setStanding({ ...required, onlineConductSheet: false }, UID_B, { storage: fakeStorage(), now: DAY1 });
+  assert.equal(store().sheet, null);
+  reset();
+});
+
 // ── static guards ────────────────────────────────────────────────────────
+
+test('static (B3-RP-1): the daily sheet opens only through dailyConductSheetWanted (onlineConductSheet === true)', () => {
+  const acc = readSrc('store/accountNoticeStore.js');
+  assert.ok(acc.includes("if (!s || s.onlineConductSheet !== true) return false;"));
+  assert.ok(acc.includes('!dailyConductSheetWanted(state)) return;'));
+  assert.ok(!acc.includes('!conductStillRequired(state)) return;'), 'never conductAcceptRequired alone');
+  assert.ok(readSrc('utils/meRefresh.js').includes('onlineConductSheet: standing.onlineConductSheet === true,'));
+  // no build flag: the master's switch (ONLINE_CONDUCT_SHEET) decides
+  assert.ok(!acc.includes('import.meta.env'));
+});
 
 test('static: the new modules exist and use the canonical class names', () => {
   for (const rel of [

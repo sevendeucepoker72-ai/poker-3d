@@ -40,8 +40,10 @@
  * that fails, or the replay is refused again, is the Sign In notice shown.
  *
  * 2026-12-11 (discipline step 5, P5-SPEC.md items 10 + 11; every line below is
- * gated on a field an older server never sends, so any mix of versions shows
- * today's screens):
+ * gated on a refusal field an older poker-server never sends, so any mix of
+ * versions shows today's screens here. The DAILY Code sheet is not part of
+ * this module: it waits for the step-5 master's standing.onlineConductSheet,
+ * see store/accountNoticeStore.js):
  *   - A refusal may carry `detailsUrl`. It is kept ONLY when it is exactly
  *     'https://americanpub.poker/standing' (chatRefusal.refusalDetailsUrl);
  *     PlayRefusalNotice then shows a gold "Details" link under the sentence.

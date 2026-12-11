@@ -7,8 +7,10 @@ import { focusIntoDialog, trapTabKey } from '../../utils/dialogFocus';
 /**
  * The Code of Conduct sheet on .online (2026-12-11, discipline step 5,
  * P5-SPEC.md item 11). Opened by store/accountNoticeStore.js:
- *   a. once a day (Denver date, localStorage `apk_conduct_sheet_day`) while the
- *      master's SELF /me says standing.conductAcceptRequired;
+ *   a. once a day (Denver date, localStorage `apk_conduct_sheet_day`) only
+ *      while the master's SELF /me says standing.onlineConductSheet === true
+ *      (its ONLINE_CONDUCT_SHEET switch, unset until the owner approves this
+ *      wording; a first-time ask only - never conductAcceptRequired alone);
  *   b. at once on poker-server's 'conduct_acceptance_required' refusal of a
  *      qualifier / Online League entry (services/playRefusal.js), with the
  *      server's sentence on top.

@@ -8,20 +8,32 @@ import { denverDateKey } from '../utils/denverTime.js';
  *
  * Fed by App.jsx's /me self-heal (refreshUserRolesFromMe, mount + every tab
  * resume): utils/meRefresh.standingFrom(body) keeps ONLY
- * {unreadCount, latestTitle, conductAcceptRequired, conductVersion} from the
- * master's SELF /me `standing` (sent since discipline step 2). Two prompts,
- * both on the LOBBY only (App.jsx mounts them there):
+ * {unreadCount, latestTitle, conductAcceptRequired, conductVersion,
+ * onlineConductSheet} from the master's SELF /me `standing` (sent since
+ * discipline step 2; onlineConductSheet only by the step-5 master). Two
+ * prompts, both on the LOBBY only (App.jsx mounts them there):
  *
  *   1. <AccountNoticeCard/>  while unreadCount > 0, once per app open
  *      ("Not now" / "Read it" dismiss it for this page load). Wins over 2.
  *   2. <OnlineConductSheet/> the Code of Conduct sheet:
- *      a. once a day (Denver date, per account) while conductAcceptRequired;
+ *      a. once a day (Denver date, per account) ONLY while the master says
+ *         standing.onlineConductSheet === true (dailyConductSheetWanted);
  *      b. at once on a poker-server 'conduct_acceptance_required' refusal
  *         (qualifier / Online League entry while ONLINE_CONDUCT_ENFORCE=1),
  *         routed here by services/playRefusal.js:reportPlayRefusal.
  *
- * Every line is gated on a field an older master / server never sends: no
- * `standing` = no card and no daily sheet; no refusal code = no refusal sheet.
+ * What gates each prompt (review fix 2026-12-11, B3-RP-1 - the old note "every
+ * line is gated on a field an older master never sends" was wrong for 2a:
+ * the LIVE step-2 master already sends conductAcceptRequired):
+ *   1   unreadNotices.count: player notice rows are written only while the
+ *       master's DISCIPLINE_NOTICES_ENABLED=1 (unset until the owner approves the
+ *       notice wording); no `standing` = no card.
+ *   2a  standing.onlineConductSheet, sent true ONLY by the step-5 master while
+ *       its ONLINE_CONDUCT_SHEET=1 (ships unset; on after the owner approves the
+ *       .online sheet wording) and only to an account that has accepted NO
+ *       version of the Code (a first-time ask: re-asks after a new Code stay on
+ *       the player app, whose copy handles them). Missing / false = no daily sheet.
+ *   2b  the refusal code, sent only while poker-server's ONLINE_CONDUCT_ENFORCE=1.
  * Node-loadable (the tests import it): only explicit-extension imports.
  */
 
@@ -86,6 +98,20 @@ export function conductStillRequired(state) {
   return true;
 }
 
+/**
+ * Is the DAILY Code sheet wanted? Only when the master says so
+ * (standing.onlineConductSheet === true: its ONLINE_CONDUCT_SHEET switch is on
+ * and the account has accepted no version yet), the Code is still required,
+ * and no accept was made on this page load (a first-time ask only: any accept
+ * means a later version is a re-ask, which the player app handles).
+ */
+export function dailyConductSheetWanted(state) {
+  const s = state && state.standing;
+  if (!s || s.onlineConductSheet !== true) return false;
+  if (state.acceptedVersion != null) return false;
+  return conductStillRequired(state);
+}
+
 function defaultStorage() {
   try {
     const ls = typeof window !== 'undefined' ? window.localStorage : null;
@@ -105,11 +131,13 @@ const INITIAL = {
 
 export const useAccountNoticeStore = create((set, get) => {
   // The daily Code sheet: only when the card is not up, no sheet is open, the
-  // standing asks for the Code and today's (Denver) reminder was not shown to
-  // this account on this device yet. Marks the day when it opens.
+  // master asks for the daily sheet (dailyConductSheetWanted: its
+  // onlineConductSheet go-ahead, never conductAcceptRequired alone) and
+  // today's (Denver) reminder was not shown to this account on this device
+  // yet. Marks the day when it opens.
   const maybeOpenDailySheet = (opts = {}) => {
     const state = get();
-    if (state.sheet || !state.owner || accountCardVisible(state) || !conductStillRequired(state)) return;
+    if (state.sheet || !state.owner || accountCardVisible(state) || !dailyConductSheetWanted(state)) return;
     const storage = opts.storage !== undefined ? opts.storage : defaultStorage();
     const day = denverDateKey(typeof opts.now === 'number' ? opts.now : Date.now());
     let stored = null;
@@ -125,16 +153,19 @@ export const useAccountNoticeStore = create((set, get) => {
     /**
      * A fresh /me answer: `standing` = standingFrom(body) (null = none),
      * `owner` = the master id it was asked for. Another account than the last
-     * one starts clean (card not dismissed, its sheet closed).
+     * one starts clean (card not dismissed, its sheet closed). No own bearer
+     * (`owner` null, App.jsx): the daily sheet closes, but a refusal-opened
+     * sheet stays (it says where to accept; review fix P3D-B3-4).
      */
     setStanding: (standing, owner, opts = {}) => {
       const key = ownerKeyOf(owner);
       const prev = get();
       const switched = prev.owner !== null && prev.owner !== key;
+      const keptSheet = key === null && prev.sheet && prev.sheet.source === 'refusal' ? prev.sheet : null;
       set({
         owner: key,
         standing: key ? (standing || null) : null,
-        ...(switched ? { cardDismissed: false, sheet: null, acceptedVersion: null } : {}),
+        ...(switched ? { cardDismissed: false, sheet: keptSheet, acceptedVersion: null } : {}),
       });
       maybeOpenDailySheet(opts);
     },
