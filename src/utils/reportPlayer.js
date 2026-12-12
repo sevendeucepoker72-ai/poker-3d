@@ -115,7 +115,14 @@ function viewerSeatOf(history) {
 /**
  * The players of a hand record who can be reported from its replay: rows with
  * a real public id (bots have none), never the viewer's own seat, one entry
- * per account, as {publicId, name}. [] when the record names no table.
+ * per account, as {publicId, name, seatIndex, label}. [] when the record
+ * names no table.
+ *
+ * b5-fix F02 (2026-12-11): two accounts can share a public name (website
+ * names are not unique; every account without a valid name reads 'Player').
+ * `label` is the name, or "<name> - Seat N" when that name shows more than
+ * once in the list (N as the table shows seats: seatIndex + 1), so the picker
+ * button and the sheet's Who line never offer two identical choices.
  */
 export function replaySubjects(history) {
   if (!history || typeof history !== 'object' || !Array.isArray(history.players)) return [];
@@ -132,9 +139,93 @@ export function replaySubjects(history) {
     if (viewer !== null && p.seatIndex === viewer) continue;
     if (seen.has(p.publicId)) continue;
     seen.add(p.publicId);
-    out.push({ publicId: p.publicId, name: cleanName(p.name) });
+    const seatIndex = Number.isInteger(p.seatIndex) && p.seatIndex >= 0 ? p.seatIndex : null;
+    out.push({ publicId: p.publicId, name: cleanName(p.name), seatIndex });
   }
-  return out;
+  const nameCount = new Map();
+  for (const s of out) {
+    const k = s.name.toLowerCase();
+    nameCount.set(k, (nameCount.get(k) || 0) + 1);
+  }
+  return out.map((s) => ({
+    ...s,
+    label: nameCount.get(s.name.toLowerCase()) > 1 && s.seatIndex !== null ? `${s.name} - Seat ${s.seatIndex + 1}` : s.name,
+  }));
+}
+
+/**
+ * b5-fix F03 (2026-12-11): a report from a replay is accepted only while the
+ * two players are seated together right now, or with the reporter's stored
+ * copy of a hand from the last 7 days (poker-server social/reportPlayer.ts,
+ * created_at > NOW() - 7 days); anything older is a final not_together. The
+ * replay's entry is hidden once the record's age is KNOWN to be past that.
+ */
+export const REPORT_REPLAY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// Anything before 2020 is not a real epoch-ms stamp (a seconds stamp, a junk
+// number): treated as unknown, so the entry stays and the server decides.
+const MIN_EPOCH_MS = 1577836800000;
+
+function epochMsOf(v) {
+  let ms = null;
+  if (typeof v === 'number') ms = v;
+  else if (v instanceof Date) ms = v.getTime();
+  else if (typeof v === 'string' && v.trim()) {
+    const t = v.trim();
+    ms = /^\d+$/.test(t) ? Number(t) : Date.parse(t);
+  }
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= MIN_EPOCH_MS ? ms : null;
+}
+
+/**
+ * When a hand record was played, as epoch ms: its `receivedAt` (this
+ * client's clock when the live record arrived), else its `timestamp` (the
+ * server's stored created_at on a copy loaded from the account). Null when
+ * neither is a readable time.
+ */
+export function replayRecordAt(history) {
+  if (!history || typeof history !== 'object') return null;
+  const received = epochMsOf(history.receivedAt);
+  return received !== null ? received : epochMsOf(history.timestamp);
+}
+
+/**
+ * False only when the record's age is known and 7 days or more at `now`
+ * (epoch ms). An unknown age (no stamp, an unreadable stamp, no clock)
+ * stays true: the server still decides.
+ */
+export function replayReportWindowOpen(history, now) {
+  const at = replayRecordAt(history);
+  if (at === null || typeof now !== 'number' || !Number.isFinite(now)) return true;
+  return now - at < REPORT_REPLAY_MAX_AGE_MS;
+}
+
+/**
+ * b5-fix F04 (2026-12-11): the open report sheet's window keydown guard,
+ * registered in the CAPTURE phase while the sheet is mounted. A key whose
+ * target is OUTSIDE the sheet (focus fell to the page body after a tap on
+ * the sheet's text, or Safari kept no focus after a button) is stopped
+ * there, so it never reaches the live table's hotkeys (GameHUD's window
+ * listener: Space = check / call, f = fold, a = all-in). Escape closes the
+ * sheet (`onEscape`; the sheet ignores it while a send is in flight); Tab
+ * goes back into the sheet through `trapTab` (dialogFocus.trapTabKey).
+ * Keys inside the sheet are left to its own onKeyDown. Returns what it did:
+ * 'none' | 'inside' | 'escape' | 'tab' | 'blocked'.
+ */
+export function guardKeyOutsideSheet(event, dialog, { onEscape, trapTab, active = null } = {}) {
+  if (!event || !dialog) return 'none';
+  const target = event.target;
+  if (target && typeof dialog.contains === 'function' && dialog.contains(target)) return 'inside';
+  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+  if (event.key === 'Escape') {
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    if (!event.isComposing && typeof onEscape === 'function') onEscape();
+    return 'escape';
+  }
+  if (event.key === 'Tab') {
+    if (typeof trapTab === 'function') trapTab(event, dialog, active);
+    return 'tab';
+  }
+  return 'blocked';
 }
 
 /** Control characters out (C0 except the line break, DEL, C1), then trimmed. */

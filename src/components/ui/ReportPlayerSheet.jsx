@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { sendReport } from '../../services/reportPlayerService';
-import { REPORT_FOOTNOTE, REPORT_TEXT_MAX, buildReportPayload, reportContextOf } from '../../utils/reportPlayer';
+import { REPORT_FOOTNOTE, REPORT_TEXT_MAX, buildReportPayload, guardKeyOutsideSheet, reportContextOf } from '../../utils/reportPlayer';
 import { focusIntoDialog, trapTabKey, restoreFocusTo } from '../../utils/dialogFocus';
 
 /**
@@ -12,10 +12,14 @@ import { focusIntoDialog, trapTabKey, restoreFocusTo } from '../../utils/dialogF
  * poker-server's getReportConfig says enabled (ONLINE_REPORTS_ENABLED=1), so
  * this sheet never shows on today's server.
  *
- * Props: subject {publicId, name} (the reported player, a real account's
- * public id), reportContext {tableId, tournamentId, handNumber} (hints only:
- * poker-server sends its own values to the office), sections [{code,
- * heading}] (the server's list: Code sections 1-5), onClose.
+ * Props: subject {publicId, name, label?} (the reported player, a real
+ * account's public id; `label` is the replay picker's "<name> - Seat N" for
+ * a name shown twice, b5-fix F02), reportContext {tableId, tournamentId,
+ * handNumber} (hints only: poker-server sends its own values to the office),
+ * sections [{code, heading}] (the server's list: Code sections 1-5), onClose,
+ * returnFocusRef (optional, b5-fix F23: a ref to the control that gets focus
+ * back when the control that opened the sheet is gone, e.g. the replay's
+ * "Report a player in this hand" button after its picker closed).
  *
  * One emit per tap through services/reportPlayerService.js (ack, 15 s
  * timeout, never queued). The answer is the server's sentence: a final one
@@ -32,7 +36,7 @@ const WHAT_TEXT = 'What happened';
 const MORE_TEXT = 'Tell us more';
 const PLACEHOLDER_TEXT = 'Describe what happened. Stick to what you saw or heard.';
 
-export default function ReportPlayerSheet({ subject, reportContext, sections, onClose }) {
+export default function ReportPlayerSheet({ subject, reportContext, sections, onClose, returnFocusRef = null }) {
   const titleId = useId();
   const [ruleCode, setRuleCode] = useState('');
   const [text, setText] = useState('');
@@ -44,9 +48,15 @@ export default function ReportPlayerSheet({ subject, reportContext, sections, on
     return () => { alive.current = false; };
   }, []);
 
-  // Focus moves into the sheet on open and back to the opener on close.
+  // Focus moves into the sheet on open and back to the opener on close. The
+  // replay's picker button that opened it is gone by then (b5-fix F23):
+  // focus then goes to `returnFocusRef` (the replay's report button).
   const [opener] = useState(() => (typeof document !== 'undefined' ? document.activeElement : null));
-  useEffect(() => () => { restoreFocusTo(opener, typeof document !== 'undefined' ? document : null); }, [opener]);
+  useEffect(() => () => {
+    const doc = typeof document !== 'undefined' ? document : null;
+    if (restoreFocusTo(opener, doc)) return;
+    if (returnFocusRef && returnFocusRef.current) restoreFocusTo(returnFocusRef.current, doc);
+  }, [opener, returnFocusRef]);
   const dialogEl = useRef(null);
   const dialogRef = useCallback((el) => {
     dialogEl.current = el;
@@ -58,6 +68,31 @@ export default function ReportPlayerSheet({ subject, reportContext, sections, on
 
   const busy = phase === 'busy';
   const close = useCallback(() => { if (!busy && typeof onClose === 'function') onClose(); }, [busy, onClose]);
+
+  // b5-fix F04: a key typed while focus is OUTSIDE the sheet (the page body,
+  // after a tap on its text in some browsers / Safari after a button) never
+  // reaches the live table's hotkeys: a window listener in the CAPTURE phase
+  // stops it first (Escape closes, Tab comes back in). Removed on close.
+  const closeRef = useRef(close);
+  useEffect(() => { closeRef.current = close; }, [close]);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const onWindowKeyDown = (e) => {
+      guardKeyOutsideSheet(e, dialogEl.current, {
+        onEscape: () => closeRef.current(),
+        trapTab: trapTabKey,
+        active: typeof document !== 'undefined' ? document.activeElement : null,
+      });
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
+  }, []);
+
+  // b5-fix F22: the backdrop closes the sheet only when the press STARTED on
+  // it too (a text selection dragged out of the textarea and released over
+  // the backdrop clicks the backdrop, and must not throw the report away).
+  const downOnBackdrop = useRef(false);
+  const noteBackdropDown = (e) => { downOnBackdrop.current = e.target === e.currentTarget; };
 
   const list = Array.isArray(sections) ? sections : [];
   const ctx = reportContextOf(reportContext);
@@ -94,8 +129,14 @@ export default function ReportPlayerSheet({ subject, reportContext, sections, on
     // Keys typed here never reach the table's hotkeys (window listeners).
     e.stopPropagation();
     if (e.key === 'Escape') { e.preventDefault(); close(); return; }
-    trapTabKey(e, e.currentTarget, typeof document !== 'undefined' ? document.activeElement : null);
+    // b5-fix F04: the dialog itself (tabIndex -1, focused by a tap on its
+    // text) is not one of its Tab stops: Tab / Shift+Tab go to the first /
+    // last one instead of leaving the sheet.
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    trapTabKey(e, e.currentTarget, active === e.currentTarget ? null : active);
   };
+  const whoText = (subject && typeof subject.label === 'string' && subject.label.trim())
+    || (subject && subject.name) || 'Player';
 
   const goldBtn = {
     flex: 1.4, minHeight: 46, padding: '10px 14px', borderRadius: 10, fontSize: 15, fontWeight: 800,
@@ -113,7 +154,14 @@ export default function ReportPlayerSheet({ subject, reportContext, sections, on
   const sheet = (
     <div
       className="report-player-backdrop"
-      onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) close(); }}
+      onPointerDown={noteBackdropDown}
+      onMouseDown={noteBackdropDown}
+      onClick={(e) => {
+        e.stopPropagation();
+        const startedHere = downOnBackdrop.current;
+        downOnBackdrop.current = false;
+        if (startedHere && e.target === e.currentTarget) close();
+      }}
       style={{
         position: 'fixed', inset: 0, zIndex: 10080, background: 'rgba(4, 10, 24, 0.72)',
         display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
@@ -125,8 +173,10 @@ export default function ReportPlayerSheet({ subject, reportContext, sections, on
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         onKeyDown={onKeyDown}
         style={{
+          outline: 'none',
           width: '100%', maxWidth: 480, maxHeight: '92vh', overflowY: 'auto', boxSizing: 'border-box',
           background: 'linear-gradient(180deg, #0c1a44 0%, #081434 100%)',
           borderTop: `2px solid ${GOLD}`, borderLeft: `1px solid ${GOLD}`, borderRight: `1px solid ${GOLD}`,
@@ -140,7 +190,7 @@ export default function ReportPlayerSheet({ subject, reportContext, sections, on
           {TITLE_TEXT}
         </h2>
         <p className="report-player-who" style={{ margin: '0 0 14px', fontSize: 14.5, color: '#c7d6f5' }}>
-          Who: {subject && subject.name ? subject.name : 'Player'}
+          Who: {whoText}
         </p>
 
         {phase === 'answered' && answer ? (

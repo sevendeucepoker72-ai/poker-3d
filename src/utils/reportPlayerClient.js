@@ -8,9 +8,13 @@
  * - getReportConfig(): {enabled:false} at once (nothing emitted, nothing
  *   cached) without a connected socket. Else
  *   socket.timeout(5000).emit('getReportConfig', {}, (err, frame) => ...)
- *   (socket.io v4 timeout acks put the error FIRST). The answer is cached per
- *   socket id for 5 minutes; an older poker-server never answers, so the
- *   timeout gives {enabled:false} and every report entry stays hidden.
+ *   (socket.io v4 timeout acks put the error FIRST). An enabled answer is
+ *   cached per socket id for 5 minutes; an older poker-server never answers,
+ *   so the timeout gives {enabled:false} and every report entry stays hidden.
+ *   b5-fix F24 (2026-12-11): a disabled answer (switch off, a timeout, or a
+ *   socket that is not signed in YET: .online signs in with oauthLogin after
+ *   every connect) is NEVER cached, so the next card / replay asks again and
+ *   a reconnect race cannot hide Report for 5 minutes.
  * - sendReport(payload): REPORT_RETRY at once without a connected socket.
  *   Else socket.timeout(15000).emit('reportPlayer', payload, ...). A timeout
  *   gives REPORT_RETRY. Never queued for later: a report is not a game action
@@ -55,7 +59,7 @@ export function createReportClient(getSocketFn, { now = () => Date.now() } = {})
           if (done) return;
           done = true;
           const config = err ? off() : normalizeReportConfig(frame);
-          cache = { socketId, at: now(), config };
+          if (config.enabled === true) cache = { socketId, at: now(), config };
           resolve(config);
         });
       } catch {

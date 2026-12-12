@@ -96,7 +96,10 @@ test('replaySubjects: the other real accounts of the hand, never the viewer seat
       null,
     ],
   };
-  assert.deepEqual(R.replaySubjects(history), [{ publicId: PID_A, name: 'Avery K.' }, { publicId: PID_B, name: 'Blake R.' }]);
+  assert.deepEqual(R.replaySubjects(history), [
+    { publicId: PID_A, name: 'Avery K.', seatIndex: 0, label: 'Avery K.' },
+    { publicId: PID_B, name: 'Blake R.', seatIndex: 3, label: 'Blake R.' },
+  ]);
   // no table named on the record: nothing can be reported from it
   assert.deepEqual(R.replaySubjects({ ...history, tableId: undefined }), []);
   assert.deepEqual(R.replaySubjects({ ...history, tableId: '' }), []);
@@ -110,7 +113,132 @@ test('replaySubjects: the other real accounts of the hand, never the viewer seat
   // (poker-server decides "seen together" and refuses the rest)
   assert.deepEqual(R.replaySubjects({ ...history, viewerSeat: undefined }).map((s) => s.publicId), [PID_A, PID_C, PID_B]);
   // a nameless row reads 'Player'
-  assert.deepEqual(R.replaySubjects({ tableId: TABLE, viewerSeat: 9, players: [{ seatIndex: 1, publicId: PID_B }] }), [{ publicId: PID_B, name: 'Player' }]);
+  assert.deepEqual(R.replaySubjects({ tableId: TABLE, viewerSeat: 9, players: [{ seatIndex: 1, publicId: PID_B }] }), [{ publicId: PID_B, name: 'Player', seatIndex: 1, label: 'Player' }]);
+});
+
+// b5-fix F02: two accounts with one public name are told apart by their seat.
+test('replaySubjects (b5-fix F02): a name shown twice reads "<name> - Seat N" (1-based, as the table shows seats)', () => {
+  const PID_D = 'p00000000000000d';
+  const history = {
+    tableId: TABLE, handNumber: 7, viewerSeat: 0,
+    players: [
+      { seatIndex: 0, name: 'Me', publicId: PID_C },
+      { seatIndex: 2, name: 'Mike S.', publicId: PID_A },
+      { seatIndex: 5, name: 'mike  s.', publicId: PID_B },   // same name, other account (case / spaces differ)
+      { seatIndex: 6, name: '', publicId: PID_D },           // no name: 'Player'
+      { seatIndex: 7, name: 'Player', publicId: 'p00000000000000e' },
+      { seatIndex: 8, name: 'Avery K.', publicId: 'p00000000000000f' },
+    ],
+  };
+  const out = R.replaySubjects(history);
+  assert.deepEqual(out.map((s) => s.label), ['Mike S. - Seat 3', 'mike s. - Seat 6', 'Player - Seat 7', 'Player - Seat 8', 'Avery K.']);
+  assert.deepEqual(out.map((s) => s.name), ['Mike S.', 'mike s.', 'Player', 'Player', 'Avery K.'], 'the name itself is kept');
+  assert.deepEqual(out.map((s) => s.seatIndex), [2, 5, 6, 7, 8]);
+  assert.equal(new Set(out.map((s) => s.label)).size, out.length, 'no two choices read the same');
+  // the viewer's own seat never counts as a repeat (it is not offered)
+  const solo = R.replaySubjects({ ...history, players: [{ seatIndex: 0, name: 'Mike S.', publicId: PID_C }, { seatIndex: 2, name: 'Mike S.', publicId: PID_A }] });
+  assert.deepEqual(solo, [{ publicId: PID_A, name: 'Mike S.', seatIndex: 2, label: 'Mike S.' }]);
+  // a row with no usable seat keeps the plain name (nothing to add)
+  const noSeat = R.replaySubjects({ tableId: TABLE, viewerSeat: 0, players: [{ name: 'Sam', publicId: PID_A }, { seatIndex: 4, name: 'Sam', publicId: PID_B }] });
+  assert.deepEqual(noSeat.map((s) => s.label), ['Sam', 'Sam - Seat 5']);
+});
+
+// b5-fix F03: a record known to be 7 days old or more offers no report.
+test('replayRecordAt / replayReportWindowOpen (b5-fix F03): hidden only when the age is KNOWN and 7 days or more', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const NOW = Date.UTC(2026, 11, 11, 20, 0, 0);
+  assert.equal(R.REPORT_REPLAY_MAX_AGE_MS, 7 * DAY);
+  // receivedAt (this client's clock) first, else the stored copy's timestamp
+  assert.equal(R.replayRecordAt({ receivedAt: NOW - DAY, timestamp: new Date(NOW - 9 * DAY).toISOString() }), NOW - DAY);
+  assert.equal(R.replayRecordAt({ timestamp: new Date(NOW - 9 * DAY).toISOString() }), NOW - 9 * DAY);
+  assert.equal(R.replayRecordAt({ receivedAt: 'junk', timestamp: NOW - 2 * DAY }), NOW - 2 * DAY);
+  assert.equal(R.replayRecordAt({ timestamp: String(NOW - 2 * DAY) }), NOW - 2 * DAY, 'a numeric string');
+  assert.equal(R.replayRecordAt({ timestamp: new Date(NOW - 2 * DAY) }), NOW - 2 * DAY, 'a Date');
+  for (const rec of [null, undefined, {}, { receivedAt: null }, { timestamp: 'not a date' }, { receivedAt: 1733900000 }, { receivedAt: NaN }, { receivedAt: Infinity }]) {
+    assert.equal(R.replayRecordAt(rec), null, JSON.stringify(rec));
+  }
+  // the window
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW - 10 * DAY }, NOW), false, '10 days: hidden');
+  assert.equal(R.replayReportWindowOpen({ timestamp: new Date(NOW - 8 * DAY).toISOString() }, NOW), false, 'a stored copy 8 days old: hidden');
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW - 7 * DAY }, NOW), false, 'exactly 7 days: hidden (the server wants newer)');
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW - 7 * DAY + 60000 }, NOW), true);
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW - 3 * DAY }, NOW), true);
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW + 60000 }, NOW), true, 'a clock a little ahead');
+  // unknown age or no clock: shown (the server decides)
+  assert.equal(R.replayReportWindowOpen({}, NOW), true);
+  assert.equal(R.replayReportWindowOpen({ timestamp: 'junk' }, NOW), true);
+  assert.equal(R.replayReportWindowOpen(null, NOW), true);
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW - 30 * DAY }, null), true);
+  assert.equal(R.replayReportWindowOpen({ receivedAt: NOW - 30 * DAY }, NaN), true);
+});
+
+// b5-fix F04: keys typed while focus is outside the open sheet never reach the table.
+function fakeDialog(inside) {
+  return { contains: (el) => inside.includes(el) };
+}
+function fakeKey(key, target, extra = {}) {
+  const e = { key, target, stopped: 0, prevented: 0, ...extra };
+  e.stopPropagation = () => { e.stopped += 1; };
+  e.preventDefault = () => { e.prevented += 1; };
+  return e;
+}
+
+test('guardKeyOutsideSheet (b5-fix F04): outside keys stopped; Escape closes; Tab comes back in; inside keys left alone', () => {
+  const textarea = { tag: 'TEXTAREA' };
+  const body = { tag: 'BODY' };
+  const dialog = fakeDialog([textarea]);
+  let closes = 0;
+  const traps = [];
+  const opts = { onEscape: () => { closes += 1; }, trapTab: (ev, d, a) => { traps.push([ev.key, d, a]); return true; }, active: body };
+
+  // the table hotkeys (Space = check / call, f = fold, a = all-in, r = raise) with focus on the page body
+  for (const k of [' ', 'f', 'a', 'r', 'Enter']) {
+    const e = fakeKey(k, body);
+    assert.equal(R.guardKeyOutsideSheet(e, dialog, opts), 'blocked', k);
+    assert.equal(e.stopped, 1, `${JSON.stringify(k)} never reaches GameHUD`);
+    assert.equal(e.prevented, 0, 'nothing else changes (no default stopped)');
+  }
+  assert.equal(closes, 0);
+  // Escape closes the sheet
+  const esc = fakeKey('Escape', body);
+  assert.equal(R.guardKeyOutsideSheet(esc, dialog, opts), 'escape');
+  assert.equal(esc.stopped, 1);
+  assert.equal(esc.prevented, 1);
+  assert.equal(closes, 1);
+  // ... but not while an IME is composing
+  assert.equal(R.guardKeyOutsideSheet(fakeKey('Escape', body, { isComposing: true }), dialog, opts), 'escape');
+  assert.equal(closes, 1);
+  // Tab: through the sheet's trap, with the outside element as active
+  const tab = fakeKey('Tab', body, { shiftKey: true });
+  assert.equal(R.guardKeyOutsideSheet(tab, dialog, opts), 'tab');
+  assert.equal(tab.stopped, 1);
+  assert.deepEqual(traps, [['Tab', dialog, body]]);
+  // a key inside the sheet is left to its own onKeyDown (it stops it there)
+  const inside = fakeKey('f', textarea);
+  assert.equal(R.guardKeyOutsideSheet(inside, dialog, opts), 'inside');
+  assert.equal(inside.stopped, 0);
+  // no dialog yet / no event: nothing done
+  const early = fakeKey('f', body);
+  assert.equal(R.guardKeyOutsideSheet(early, null, opts), 'none');
+  assert.equal(early.stopped, 0);
+  assert.equal(R.guardKeyOutsideSheet(null, dialog, opts), 'none');
+});
+
+test('guardKeyOutsideSheet + dialogFocus.trapTabKey (b5-fix F04): Tab from the page body lands on the sheet\'s first stop, Shift+Tab on its last', async () => {
+  const D = await import(new URL('utils/dialogFocus.js', SRC_DIR).href);
+  const focused = [];
+  const mk = (name) => ({ name, hidden: false, getAttribute: () => null, focus: () => { focused.push(name); } });
+  const first = mk('first');
+  const last = mk('last');
+  const dialog = { contains: (el) => el === first || el === last, querySelectorAll: () => [first, last], querySelector: () => null };
+  const body = { tag: 'BODY' };
+  const tab = fakeKey('Tab', body);
+  R.guardKeyOutsideSheet(tab, dialog, { trapTab: D.trapTabKey, active: body });
+  const back = fakeKey('Tab', body, { shiftKey: true });
+  R.guardKeyOutsideSheet(back, dialog, { trapTab: D.trapTabKey, active: body });
+  assert.deepEqual(focused, ['first', 'last']);
+  assert.equal(tab.prevented, 1);
+  assert.equal(back.prevented, 1);
 });
 
 // ── payload ────────────────────────────────────────────────────────────────
@@ -250,6 +378,42 @@ test('service factory: config cached per socket id for 5 minutes; one request in
   pending = [];
 });
 
+test('service factory (b5-fix F24): a disabled answer is never cached (a not-signed-in-yet socket cannot hide Report)', async () => {
+  let t = 2_000_000;
+  const replies = [];
+  const sock = fakeSocket({ answer: (ev, p, ack) => ack(null, replies.shift()) });
+  const client = C.createReportClient(() => sock, { now: () => t });
+  // the reconnect race: the socket is connected but oauthLogin has not finished
+  replies.push({ enabled: false, sections: [], textMax: 1000 });
+  assert.deepEqual(await client.getReportConfig(), { enabled: false, sections: [] });
+  assert.equal(sock.emits.length, 1);
+  // a moment later (signed in now), the next card asks again at once: not cached
+  t += 1000;
+  replies.push({ enabled: true, sections: SECTIONS });
+  assert.deepEqual(await client.getReportConfig(), { enabled: true, sections: SECTIONS });
+  assert.equal(sock.emits.length, 2, 'the off answer was not cached');
+  // the yes IS cached (5 minutes, same socket)
+  t += 60 * 1000;
+  assert.deepEqual(await client.getReportConfig(), { enabled: true, sections: SECTIONS });
+  assert.equal(sock.emits.length, 2);
+  // a timeout (an older poker-server) is not cached either
+  const quiet = fakeSocket({ id: 'q', answer: (ev, p, ack) => ack(new Error('operation has timed out')) });
+  const c2 = C.createReportClient(() => quiet, { now: () => t });
+  assert.deepEqual(await c2.getReportConfig(), { enabled: false, sections: [] });
+  assert.deepEqual(await c2.getReportConfig(), { enabled: false, sections: [] });
+  assert.equal(quiet.emits.length, 2);
+  // a malformed yes (no usable sections) normalizes to off: not cached
+  const odd = fakeSocket({ id: 'o', answer: (ev, p, ack) => ack(null, { enabled: true, sections: [] }) });
+  const c3 = C.createReportClient(() => odd, { now: () => t });
+  await c3.getReportConfig();
+  await c3.getReportConfig();
+  assert.equal(odd.emits.length, 2);
+  // static: only an enabled answer is written to the cache
+  const client$ = stripComments(readSrc('utils/reportPlayerClient.js'));
+  assert.ok(client$.includes('if (config.enabled === true) cache = { socketId, at: now(), config };'));
+  assert.equal(count(client$, 'cache = {'), 1, 'one cache write');
+});
+
 test('service factory: sendReport emits the payload once and reads the ack', async () => {
   const thanks = { ok: true, message: R.REPORT_THANKS, requestId: 'r1' };
   let reply = thanks;
@@ -311,7 +475,10 @@ test('static: ReportPlayerSheet is a portal modal with the spec copy, Send enabl
   assert.ok(code.includes("const WHAT_TEXT = 'What happened';"));
   assert.ok(code.includes("const MORE_TEXT = 'Tell us more';"));
   assert.ok(code.includes("const PLACEHOLDER_TEXT = 'Describe what happened. Stick to what you saw or heard.';"));
-  assert.ok(code.includes('Who: {subject && subject.name ?'));
+  assert.ok(code.includes('Who: {whoText}'));
+  // b5-fix F02: the replay's "<name> - Seat N" label when it has one, else the name, else 'Player'
+  assert.ok(code.includes("const whoText = (subject && typeof subject.label === 'string' && subject.label.trim())"));
+  assert.ok(code.includes("|| (subject && subject.name) || 'Player';"));
   assert.ok(code.includes('{text.length} / {REPORT_TEXT_MAX}'), 'counter n / 1000');
   assert.ok(code.includes('maxLength={REPORT_TEXT_MAX}'));
   assert.ok(code.includes('{REPORT_FOOTNOTE}'));
@@ -325,6 +492,39 @@ test('static: ReportPlayerSheet is a portal modal with the spec copy, Send enabl
   assert.ok(code.includes('type="radio"'), 'What happened: a radio list');
   assert.ok(code.includes('list.map((s) =>'), "the server's sections");
   assert.ok(code.includes('e.stopPropagation();'), 'keys never reach the table hotkeys; a tap never closes the card behind');
+});
+
+test('static (b5-fix F04 / F22 / F23): focus stays in the sheet, outside keys stopped in the capture phase, drag-out keeps the report, focus goes back', () => {
+  const code = stripComments(readSrc('components/ui/ReportPlayerSheet.jsx'));
+  // F04: a tap on the sheet's text keeps focus in the dialog
+  assert.ok(/role="dialog"[\s\S]{0,120}tabIndex=\{-1\}/.test(code), 'the dialog is focusable by a tap (tabIndex -1)');
+  assert.ok(code.includes("outline: 'none',"));
+  // F04: the window keydown guard, CAPTURE phase, added on open and removed on close
+  assert.ok(code.includes("window.addEventListener('keydown', onWindowKeyDown, true);"));
+  assert.ok(code.includes("return () => window.removeEventListener('keydown', onWindowKeyDown, true);"));
+  assert.ok(code.includes('guardKeyOutsideSheet(e, dialogEl.current, {'));
+  assert.ok(code.includes('onEscape: () => closeRef.current(),'));
+  assert.ok(code.includes('trapTab: trapTabKey,'));
+  assert.ok(code.includes('useEffect(() => { closeRef.current = close; }, [close]);'), 'Escape uses the latest close (busy-aware)');
+  // F04: Tab while the dialog itself has focus goes to its first / last stop
+  assert.ok(code.includes('trapTabKey(e, e.currentTarget, active === e.currentTarget ? null : active);'));
+  // F22: the backdrop closes only when the press started on it
+  assert.ok(code.includes('onPointerDown={noteBackdropDown}'));
+  assert.ok(code.includes('onMouseDown={noteBackdropDown}'));
+  assert.ok(code.includes('const noteBackdropDown = (e) => { downOnBackdrop.current = e.target === e.currentTarget; };'));
+  assert.ok(code.includes('if (startedHere && e.target === e.currentTarget) close();'));
+  assert.ok(!code.includes('if (e.target === e.currentTarget) close(); }}'), 'the old click-only close is gone');
+  // F23: the fallback focus target when the opener is gone
+  assert.ok(code.includes('export default function ReportPlayerSheet({ subject, reportContext, sections, onClose, returnFocusRef = null })'));
+  assert.ok(code.includes('if (restoreFocusTo(opener, doc)) return;'));
+  assert.ok(code.includes('if (returnFocusRef && returnFocusRef.current) restoreFocusTo(returnFocusRef.current, doc);'));
+});
+
+test('static (b5-fix F23): the replay hands its report button to the sheet for focus on close', () => {
+  const viewer = stripComments(readSrc('components/replay/HandReplayViewer.jsx'));
+  assert.ok(viewer.includes('const reportBtnRef = useRef(null);'));
+  assert.ok(/ref=\{reportBtnRef\}\s*type="button"\s*className="replay-btn replay-report-btn"/.test(viewer));
+  assert.ok(viewer.includes('returnFocusRef={reportBtnRef}'));
 });
 
 test('static: PlayerNotes shows "Report player" only when the server says on, for a real account, at a known table', () => {
@@ -375,6 +575,12 @@ test('static: only the player\'s OWN replays pass reportable (GameHUD, Lobby); t
   assert.ok(viewer.includes('reportSubjects.length > 0'));
   assert.ok(viewer.includes('if (!reportable) return undefined;'), 'no ask at all for a shared replay');
   assert.ok(viewer.includes('reportSubjects.map((s) =>'), 'the picker of names');
+  // b5-fix F02: the picker shows the "<name> - Seat N" label for a repeated name
+  assert.ok(viewer.includes('{s.label || s.name}'));
+  assert.ok(viewer.includes('key={s.publicId}'));
+  // b5-fix F03: hidden once the record is known to be 7 days old or more
+  assert.ok(viewer.includes('&& replayReportWindowOpen(history, reportAskedAt);'));
+  assert.ok(viewer.includes('.then((cfg) => { if (live) { setReportAskedAt(Date.now()); setReportConfig(cfg); } })'), 'the clock is read in the answer callback, never in render');
   assert.ok(viewer.includes('context: reportContextOf({ tableId: history && history.tableId, tournamentId: history && history.tournamentId, handNumber: history && history.handNumber })'));
   assert.ok(viewer.includes('<ReportPlayerSheet'));
   // Share Hand / Close are kept

@@ -4,7 +4,7 @@ import { evaluateHandStrength } from '../../utils/handStrength';
 import { buildReplaySteps } from './replaySteps';
 import { winnerHandText, autoActionNote } from '../../utils/handLog';
 import { getReportConfig } from '../../services/reportPlayerService';
-import { replaySubjects, reportContextOf } from '../../utils/reportPlayer';
+import { replaySubjects, reportContextOf, replayReportWindowOpen } from '../../utils/reportPlayer';
 import ReportPlayerSheet from '../ui/ReportPlayerSheet';
 import './HandReplayViewer.css';
 
@@ -109,6 +109,10 @@ function generateHandSummary(history) {
 // the record names its table and at least one OTHER real account (bots and
 // the viewer's own seat are left out). It opens a small picker of those
 // names, then ReportPlayerSheet with the record's table / tournament / hand.
+// b5-fix (2026-12-11): a name shown twice reads "<name> - Seat N" (F02); the
+// entry is hidden once the record is known to be 7 days old or more, since
+// poker-server can no longer accept it (F03); closing the sheet puts focus
+// back on the report button (F23).
 export default function HandReplayViewer({ history, onClose, hideStrength = false, reportable = false }) {
   const [currentStep, setCurrentStep] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -117,6 +121,8 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
   const [reportConfig, setReportConfig] = useState(null);
   const [reportPicking, setReportPicking] = useState(false);
   const [reportTarget, setReportTarget] = useState(null); // { subject, context } snapshotted at the pick
+  const [reportAskedAt, setReportAskedAt] = useState(null); // the clock when the config answer came (F03)
+  const reportBtnRef = useRef(null);
   const intervalRef = useRef(null);
 
   const steps = useMemo(() => buildReplaySteps(history), [history]);
@@ -125,13 +131,14 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
     if (!reportable) return undefined;
     let live = true;
     getReportConfig()
-      .then((cfg) => { if (live) setReportConfig(cfg); })
+      .then((cfg) => { if (live) { setReportAskedAt(Date.now()); setReportConfig(cfg); } })
       .catch(() => { /* hidden */ });
     return () => { live = false; };
   }, [reportable]);
   const reportSubjects = useMemo(() => (reportable ? replaySubjects(history) : []), [reportable, history]);
   const showReport = reportable && !!reportConfig && reportConfig.enabled === true
-    && reportSubjects.length > 0 && !!reportContextOf(history);
+    && reportSubjects.length > 0 && !!reportContextOf(history)
+    && replayReportWindowOpen(history, reportAskedAt);
   const pickReportSubject = useCallback((subject) => {
     setReportPicking(false);
     setReportTarget({
@@ -238,6 +245,7 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
       <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap', marginBottom: '4px' }}>
         {showReport && (
           <button
+            ref={reportBtnRef}
             type="button"
             className="replay-btn replay-report-btn"
             onClick={() => setReportPicking((v) => !v)}
@@ -289,7 +297,7 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
               className="replay-btn replay-report-pick"
               onClick={() => pickReportSubject(s)}
             >
-              {s.name}
+              {s.label || s.name}
             </button>
           ))}
           <button type="button" className="replay-btn" onClick={() => setReportPicking(false)}>
@@ -304,6 +312,7 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
           reportContext={reportTarget.context}
           sections={reportConfig.sections}
           onClose={() => setReportTarget(null)}
+          returnFocusRef={reportBtnRef}
         />
       )}
 
