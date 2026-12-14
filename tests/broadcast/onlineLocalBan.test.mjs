@@ -246,6 +246,129 @@ test('sheetAfterResult: only the sheet that sent, same mode and player; success 
   }
 });
 
+// 2026-12-14 (step 9 review F17) - an unban that was not queued leaves the
+// main-record note open and nothing on the game server closes it later: the
+// staff toast says so. 'queued' / 'not_needed' / an older server unchanged.
+test('F17: resultText userUnbanned - a mirror that was not queued tells staff to close the note by hand', () => {
+  const tail = ' The note on their main record was not closed: close it in the admin app.';
+  for (const mirror of ['enqueue_failed', 'not_linked', 'actor_not_linked']) {
+    assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror }), `Unbanned on .online.${tail}`, mirror);
+  }
+  assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror: 'queued' }), 'Unbanned on .online. Lifting it on their main record.');
+  assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror: 'not_needed' }), 'Unbanned on .online.');
+  assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror: null }), 'Unbanned on .online.');
+  assert.equal(T.resultText('userUnbanned', { userId: 12 }), 'Unbanned on .online.', 'the live server (55f11a8): no mirror field');
+  assert.equal(T.resultText('userUnbanned', { success: false, code: 'unban_not_saved', error: 'The unban was not saved. Try again.' }), 'The unban was not saved. Try again.');
+  // the ban tails are unchanged
+  assert.equal(T.resultText('userBanned', { success: true, userId: 12, mirror: 'enqueue_failed' }), 'Banned on .online. It was not added to their main record: use Add to main record later.');
+  assert.ok(T.resultText('userUnbanned', { success: true, mirror: 'enqueue_failed' }).length <= 300);
+});
+
+// 2026-12-14 (step 9 review F22) - an IP ban whose account ban was not saved
+// is not a success: the blue toast, and the sheet stays open (reason kept)
+// with the toast sentence. The live server (55f11a8) never sends banSaved.
+test('F22: answerOk / sheetAfterResult - banSaved false is not a success and keeps the sheet open', () => {
+  assert.equal(T.answerOk({ success: true, userId: 12, ipsBanned: 1, banSaved: false }), false);
+  assert.equal(T.answerOk({ success: false, error: 'x' }), false);
+  assert.equal(T.answerOk({ success: true, userId: 12, ipsBanned: 1, banSaved: true }), true);
+  assert.equal(T.answerOk({ success: true, userId: 12, ipsBanned: 2, awayTournamentEntriesDisqualified: 0 }), true, 'the live server IP ban');
+  assert.equal(T.answerOk({ userId: 12 }), true, 'the live server ban / unban');
+  assert.equal(T.answerOk(null), true);
+  assert.equal(T.answerOk(undefined), true);
+  const ipSheet = { mode: 'ip_ban', userId: 12, sent: true, pendingId: 4, error: '' };
+  const notSaved = { success: true, userId: 12, ipsBanned: 1, banSaved: false };
+  assert.deepEqual(T.sheetAfterResult(ipSheet, 'adminIPBanResult', notSaved),
+    { ...ipSheet, pendingId: 0, error: 'IP ban done: 1 IP address(es) blocked. The account ban was not saved: press Ban to try again.' });
+  assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', notSaved).error, T.resultText('adminIPBanResult', notSaved), 'the toast sentence');
+  assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', { success: true, userId: 12, ipsBanned: 1, banSaved: true, mirror: 'queued' }), null);
+  assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', { success: true, userId: 12, ipsBanned: 2, awayTournamentEntriesDisqualified: 0 }), null, 'the live server');
+  assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', { ...notSaved, userId: 99 }), ipSheet, 'another player');
+  // the dashboard's toast colour comes from answerOk
+  const dash = stripComments(readSrc('components/ui/AdminDashboard.jsx'));
+  const handler = dash.slice(dash.indexOf('const onLocalBanResult = (event, res) => {'), dash.indexOf('const localBanHandlers'));
+  assert.ok(handler.includes('setActionMsg({ ok: answerOk(res), text: resultText(event, res) })'));
+  assert.ok(!handler.includes('ok: !(res && res.success === false)'));
+});
+
+test('answersRequest: the mode\'s answer event and the same player (no id counts)', () => {
+  const req = { mode: 'unban', userId: 12 };
+  assert.equal(T.answersRequest(req, 'userUnbanned', { success: true, userId: 12 }), true);
+  assert.equal(T.answersRequest(req, 'userUnbanned', { userId: '12' }), true);
+  assert.equal(T.answersRequest(req, 'userUnbanned', { success: false, userId: null }), true);
+  assert.equal(T.answersRequest(req, 'userUnbanned', {}), true);
+  assert.equal(T.answersRequest(req, 'userUnbanned', { userId: 13 }), false);
+  assert.equal(T.answersRequest(req, 'userBanned', { userId: 12 }), false);
+  assert.equal(T.answersRequest(null, 'userUnbanned', { userId: 12 }), false);
+  for (const mode of T.SHEET_MODES) assert.equal(T.answersRequest({ mode, userId: 7 }, T.RESULT_EVENT_FOR[mode], { userId: 7 }), true, mode);
+});
+
+// 2026-12-14 (step 9 review F21) - no answer in 8 s: the row goes back to what
+// it was before the confirm (unless a fresh list came in), and the list is
+// asked for again.
+test('F21: banFieldsBefore / restoreBanFields / usersAfterNoAnswer put the guessed row back', () => {
+  // live server rows (no banKind)
+  assert.deepEqual(T.banFieldsBefore({ id: 5, banned: false, chips: 9 }, 'ban'), { banned: false });
+  assert.deepEqual(T.banFieldsBefore({ id: 5, banned: false }, 'ip_ban'), { banned: false });
+  assert.deepEqual(T.banFieldsBefore({ id: 6, banned: true }, 'unban'), { banned: true });
+  // step-9 rows (banKind)
+  assert.deepEqual(T.banFieldsBefore({ id: 6, banned: true, banKind: 'ban' }, 'unban'), { banned: true, banKind: 'ban' });
+  assert.deepEqual(T.banFieldsBefore({ id: 5, banned: false, banKind: null }, 'ban'), { banned: false, banKind: null });
+  // nothing to put back
+  assert.equal(T.banFieldsBefore({ id: 5, banned: false }, 'kick'), null);
+  assert.equal(T.banFieldsBefore({ id: 5, banned: true }, 'mirror'), null);
+  assert.equal(T.banFieldsBefore(undefined, 'ban'), null);
+  // round trip: patch then restore = the row as it was
+  for (const [row, mode] of [
+    [{ id: 5, banned: false, chips: 1 }, 'ban'],
+    [{ id: 5, banned: false }, 'ip_ban'],
+    [{ id: 6, banned: true, banKind: 'ban', masterUserId: MID }, 'unban'],
+    [{ id: 5, banned: false, banKind: null }, 'ban'],
+  ]) {
+    const before = T.banFieldsBefore(row, mode);
+    assert.deepEqual(T.restoreBanFields(T.optimisticBanPatch(row, mode), before), row, `${mode} round trip`);
+  }
+  assert.equal(T.restoreBanFields({ id: 5 }, null).id, 5);
+  // the list
+  const users = [{ id: 5, banned: true }, { id: 6, banned: true, banKind: 'ban' }];
+  const req = { mode: 'ban', userId: 5, before: { banned: false }, statsSeq: 3 };
+  assert.deepEqual(T.usersAfterNoAnswer(users, req, 3), [{ id: 5, banned: false }, users[1]], 'put back');
+  assert.equal(T.usersAfterNoAnswer(users, req, 4), users, 'a fresh list came in: it already shows the server');
+  assert.equal(T.usersAfterNoAnswer(users, { ...req, before: null }, 3), users, 'kick / mirror');
+  assert.equal(T.usersAfterNoAnswer(users, null, 3), users);
+  assert.equal(T.usersAfterNoAnswer(null, req, 3), null);
+  // "Banned only": an Unban with no answer brings the row back into the filtered list
+  const unbanReq = { mode: 'unban', userId: 6, before: { banned: true, banKind: 'ban' }, statsSeq: 1 };
+  const guessed = [{ id: 5, banned: false, banKind: null }, T.optimisticBanPatch(users[1], 'unban')];
+  assert.equal(guessed.filter(T.isBannedOnlyRow).length, 0);
+  assert.equal(T.usersAfterNoAnswer(guessed, unbanReq, 1).filter(T.isBannedOnlyRow).length, 1);
+});
+
+test('F21 static: the no-answer timer puts the row back and asks for the list; an answer stops it', () => {
+  const dash = stripComments(readSrc('components/ui/AdminDashboard.jsx'));
+  const confirmFn = dash.slice(dash.indexOf('const confirmBanSheet = (reason) => {'), dash.indexOf('const handleToggleAdmin'));
+  assert.ok(confirmFn.length > 200, 'the confirm handler was found');
+  // `before` and the list count are read BEFORE the optimistic update
+  const beforeAt = confirmFn.indexOf('banFieldsBefore(users.find((u) => u.id === sheet.userId), sheet.mode)');
+  const patchAt = confirmFn.indexOf('optimisticBanPatch(u, sheet.mode)');
+  assert.ok(beforeAt > 0 && beforeAt < patchAt, 'saved before the optimistic update');
+  assert.ok(confirmFn.includes('const statsSeq = statsSeqRef.current;'));
+  assert.ok(confirmFn.includes('pendingRequests.set(requestId, { mode: sheet.mode, userId: sheet.userId, before, statsSeq, timerId });'));
+  // the timer: the sheet sentence, then (only for a request still waiting) the row put back + the list asked for
+  const timerFn = confirmFn.slice(confirmFn.indexOf('const timerId = setTimeout(() => {'), confirmFn.indexOf('}, LOCAL_BAN_TIMEOUT_MS);'));
+  assert.ok(timerFn.includes('s.pendingId === requestId ? { ...s, pendingId: 0, error: LOCAL_BAN_NO_ANSWER_TEXT }'));
+  assert.ok(timerFn.includes('const request = pendingRequests.get(requestId);') && timerFn.includes('if (!request) return;'), 'same requestId only');
+  assert.ok(timerFn.includes('setUsers((p) => usersAfterNoAnswer(p, request, statsSeqNow))'));
+  assert.ok(timerFn.includes("getSocket()?.emit('getAdminStats')"), 'asks for the list again');
+  assert.ok(!confirmFn.includes('clearTimeout('), 'a new request never drops an older request\'s clean-up');
+  // an answer settles its request; unmount clears every timer
+  const handler = dash.slice(dash.indexOf('const onLocalBanResult = (event, res) => {'), dash.indexOf('const localBanHandlers'));
+  assert.ok(handler.includes('if (answersRequest(request, event, res)) { clearTimeout(request.timerId); banPending.delete(rid); break; }'));
+  assert.ok(dash.includes('banPending.forEach((request) => clearTimeout(request.timerId));'));
+  assert.ok(dash.includes('const closeBanSheet = () => setBanSheet(null);'));
+  // the list count moves only when a real list replaces the rows
+  assert.match(dash, /if \(data\.error\) \{ setIsAdmin\(false\); setLoading\(false\); return; \}\s*statsSeqRef\.current \+= 1;\s*setIsAdmin\(true\); setStats\(data\); setUsers\(data\.users \|\| \[\]\);/);
+});
+
 // ── the main-record line ───────────────────────────────────────────────────
 
 test('mirrorStatusText / mirrorNeedsAdd: every status of the latest mirror row', () => {
@@ -505,6 +628,7 @@ test('copy: no registered sign, no emojis, no exclamation marks in the new staff
     copies.push(c.title, c.body, c.reasonLabel, c.confirm);
   }
   for (const e of T.LOCAL_BAN_RESULT_EVENTS) copies.push(T.resultText(e, { success: true, mirror: 'queued', ipsBanned: 1, banSaved: false }));
+  for (const mirror of ['enqueue_failed', 'not_linked', 'actor_not_linked']) copies.push(T.resultText('userUnbanned', { success: true, mirror }));
   for (const s of ['sent', 'pending', 'not_linked', 'actor_not_linked', 'refused']) copies.push(T.mirrorStatusText({ op: 'ban', status: s, code: 'player_not_found' }));
   copies.push(T.LOCAL_BAN_NO_ANSWER_TEXT, T.SYSTEM_BAN_NOTE.merged, T.SYSTEM_BAN_NOTE.retired, T.bannedCountLine([]));
   for (const s of copies) assert.ok(!s.includes('!'), `no exclamation mark: ${s}`);

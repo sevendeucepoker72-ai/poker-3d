@@ -17,6 +17,7 @@ import {
   LOCAL_BAN_RESULT_EVENTS, LOCAL_BAN_TIMEOUT_MS, LOCAL_BAN_NO_ANSWER_TEXT, SUSPEND_IN_ADMIN_TEXT, ADD_TO_RECORD_TEXT,
   BANNED_ONLY_TEXT, localBanPayload, optimisticBanPatch, resultText, sheetAfterResult, localBanDrawerView,
   banChipText, bannedFilterShown, isBannedOnlyRow, bannedCountLine,
+  answerOk, answersRequest, banFieldsBefore, usersAfterNoAnswer,
 } from '../../utils/localBanTools';
 import './AdminDashboard.css';
 
@@ -230,10 +231,16 @@ export default function AdminDashboard({ onClose }) {
   const renameTimerRef = useRef({ id: null });
   // 2026-12-11 (P9 section 6) - the open reason + confirm sheet:
   // { mode, userId, sent, pendingId, error } (pendingId = the request in
-  // flight, 0 = none), its "no answer in 8 s" timer box and the request counter.
+  // flight, 0 = none) and the request counter.
+  // 2026-12-14 (step 9 review F21) - the requests still waiting for an answer:
+  // requestId -> { mode, userId, before, statsSeq, timerId } (`before` = the
+  // row's ban fields before the optimistic update; timerId = its "no answer in
+  // 8 s" timer), and a count of the adminStats lists received (statsSeq), so a
+  // no-answer puts the row back only while no fresh list has come in.
   const [banSheet, setBanSheet] = useState(null);
-  const banTimerRef = useRef({ id: null });
+  const banPendingRef = useRef(new Map());
   const banRequestRef = useRef(0);
+  const statsSeqRef = useRef(0);
   // "Banned only" list (shown only when the server sends banKind).
   const [bannedOnly, setBannedOnly] = useState(false);
 
@@ -242,6 +249,7 @@ export default function AdminDashboard({ onClose }) {
     if (!socket) { setLoading(false); return; }
     const handleStats = (data) => {
       if (data.error) { setIsAdmin(false); setLoading(false); return; }
+      statsSeqRef.current += 1;
       setIsAdmin(true); setStats(data); setUsers(data.users || []);
       if (typeof data.maintenanceMode === 'boolean') { noteMaintenanceMode(data.maintenanceMode); setMaintenanceMode(data.maintenanceMode); }
       setActiveTables(data.tables || []); setLoading(false);
@@ -289,10 +297,17 @@ export default function AdminDashboard({ onClose }) {
     // the sheet on a success / keeps it open with the error on a refusal, and
     // pulls the list back so the optimistic update is corrected. An older
     // server's userBanned / userUnbanned { userId } is a plain success.
-    const banTimer = banTimerRef.current;
+    // 2026-12-14 (step 9 review F21 / F22) - the answer settles its request
+    // (the oldest one it answers): that request's no-answer timer stops. An IP
+    // ban whose account ban was not saved (banSaved false) is not a success:
+    // the blue toast, and the sheet stays open with the sentence.
+    const banPending = banPendingRef.current;
     const onLocalBanResult = (event, res) => {
+      for (const [rid, request] of banPending) {
+        if (answersRequest(request, event, res)) { clearTimeout(request.timerId); banPending.delete(rid); break; }
+      }
       setBanSheet((s) => sheetAfterResult(s, event, res));
-      setActionMsg({ ok: !(res && res.success === false), text: resultText(event, res) });
+      setActionMsg({ ok: answerOk(res), text: resultText(event, res) });
       socket.emit('getAdminStats');
       setTimeout(() => setActionMsg(null), 5000);
     };
@@ -331,7 +346,8 @@ export default function AdminDashboard({ onClose }) {
       socket.off('adminSetDisplayNameResult', onRenameResult);
       if (renameTimer.id) { clearTimeout(renameTimer.id); renameTimer.id = null; }
       localBanHandlers.forEach(([e, h]) => socket.off(e, h));
-      if (banTimer.id) { clearTimeout(banTimer.id); banTimer.id = null; }
+      banPending.forEach((request) => clearTimeout(request.timerId));
+      banPending.clear();
       socket.off('adminCodesList', onCodesList);
       socket.off('adminCodesGenerated', onCodesGenerated);
       socket.off('adminCodeRevoked', onCodeRevoked);
@@ -346,17 +362,18 @@ export default function AdminDashboard({ onClose }) {
   // then applies the same optimistic `banned` update these handlers applied
   // before (ban / IP ban -> true, unban -> false). The button waits for the
   // answer or 8 s. An older server ignores `reason`.
+  // 2026-12-14 (step 9 review F21) - no answer in 8 s (e.g. the game server
+  // refused on its generic 'error' event): the sheet says so, the row goes
+  // back to what it was before the confirm (unless a fresh list came in
+  // since), and the list is asked for again. Each request keeps its own timer,
+  // so closing the sheet or sending another one never drops that clean-up.
   const openBanSheet = (mode, id) => setBanSheet({ mode, userId: id, sent: false, pendingId: 0, error: '' });
   const handleBan = (id) => openBanSheet('ban', id);
   const handleUnban = (id) => openBanSheet('unban', id);
   const handleKick = (id) => openBanSheet('kick', id);
   const handleIPBan = (id) => openBanSheet('ip_ban', id);
   const handleAddToRecord = (id) => openBanSheet('mirror', id);
-  const closeBanSheet = () => {
-    const timer = banTimerRef.current;
-    if (timer.id) { clearTimeout(timer.id); timer.id = null; }
-    setBanSheet(null);
-  };
+  const closeBanSheet = () => setBanSheet(null);
   const confirmBanSheet = (reason) => {
     const sheet = banSheet;
     if (!sheet || sheet.pendingId) return;
@@ -364,15 +381,22 @@ export default function AdminDashboard({ onClose }) {
     if (r.error) { setBanSheet((s) => (s ? { ...s, error: r.error } : s)); return; }
     const socket = getSocket();
     if (!socket?.connected) { setBanSheet((s) => (s ? { ...s, error: 'Not connected.' } : s)); return; }
-    const timer = banTimerRef.current;
-    if (timer.id) clearTimeout(timer.id);
+    const pendingRequests = banPendingRef.current;
     banRequestRef.current += 1;
     const requestId = banRequestRef.current;
     setBanSheet((s) => (s ? { ...s, sent: true, pendingId: requestId, error: '' } : s));
-    timer.id = setTimeout(() => {
-      timer.id = null;
+    const before = banFieldsBefore(users.find((u) => u.id === sheet.userId), sheet.mode);
+    const statsSeq = statsSeqRef.current;
+    const timerId = setTimeout(() => {
       setBanSheet((s) => (s && s.pendingId === requestId ? { ...s, pendingId: 0, error: LOCAL_BAN_NO_ANSWER_TEXT } : s));
+      const request = pendingRequests.get(requestId);
+      if (!request) return;
+      pendingRequests.delete(requestId);
+      const statsSeqNow = statsSeqRef.current;
+      setUsers((p) => usersAfterNoAnswer(p, request, statsSeqNow));
+      getSocket()?.emit('getAdminStats');
     }, LOCAL_BAN_TIMEOUT_MS);
+    pendingRequests.set(requestId, { mode: sheet.mode, userId: sheet.userId, before, statsSeq, timerId });
     socket.emit(r.event, r.payload);
     setUsers((p) => p.map((u) => (u.id === sheet.userId ? optimisticBanPatch(u, sheet.mode) : u)));
   };

@@ -186,6 +186,39 @@ export function optimisticBanPatch(user, mode) {
   return user;
 }
 
+// 2026-12-14 (step 9 review F21) - no answer in LOCAL_BAN_TIMEOUT_MS (the
+// game server refused on its generic 'error' event, or never answered): the
+// row goes back to what it was before the confirm, so "Check the list" shows
+// the server's state and the Ban / Unban button is the right one again.
+const PATCHED_MODES = ['ban', 'ip_ban', 'unban'];
+
+/**
+ * The row's ban fields before a confirm's optimistic update: `{ banned,
+ * banKind }` (banKind only when the row has it), or null when the mode
+ * changes nothing (kick, mirror) or there is no row.
+ */
+export function banFieldsBefore(user, mode) {
+  if (!PATCHED_MODES.includes(mode) || !user || typeof user !== 'object') return null;
+  return { banned: user.banned, ...(hasOwn(user, 'banKind') ? { banKind: user.banKind } : {}) };
+}
+
+/** The row with `before` (banFieldsBefore) put back, or the row unchanged. */
+export function restoreBanFields(user, before) {
+  if (!user || typeof user !== 'object' || !before || typeof before !== 'object') return user;
+  return { ...user, ...before };
+}
+
+/**
+ * The list after request `{ userId, before, statsSeq }` got no answer: its row
+ * put back - unless a fresh adminStats list came in since the confirm
+ * (`statsSeqNow` moved on), which already shows what the server holds.
+ */
+export function usersAfterNoAnswer(users, request, statsSeqNow) {
+  if (!Array.isArray(users) || !request || typeof request !== 'object' || !request.before) return users;
+  if (request.statsSeq !== statsSeqNow) return users;
+  return users.map((u) => (u && u.id === request.userId ? restoreBanFields(u, request.before) : u));
+}
+
 // ── the answers ────────────────────────────────────────────────────────────
 
 const ERROR_MAX = 300;
@@ -206,6 +239,31 @@ function banMirrorTail(res) {
   }
 }
 
+/**
+ * The toast tail for an unban's `mirror` (no field = an older server:
+ * nothing). 'queued' closes the note; an unban that was not queued
+ * (step 9 review F17) leaves the note open, and nothing on the game server
+ * closes it later, so staff are told to close it by hand.
+ */
+function unbanMirrorTail(res) {
+  switch (res && res.mirror) {
+    case 'queued': return ' Lifting it on their main record.';
+    case 'enqueue_failed':
+    case 'not_linked':
+    case 'actor_not_linked':
+      return ' The note on their main record was not closed: close it in the admin app.';
+    default: return '';
+  }
+}
+
+/**
+ * A success: not a refusal (`success: false`) and, on an IP ban, the account
+ * ban was saved (`banSaved` is not false; an older server never sends it).
+ */
+export function answerOk(res) {
+  return !(res && (res.success === false || res.banSaved === false));
+}
+
 /** The toast text for one of LOCAL_BAN_RESULT_EVENTS. */
 export function resultText(event, res) {
   if (res && res.success === false) return serverError(res);
@@ -213,7 +271,7 @@ export function resultText(event, res) {
     case 'userBanned':
       return `Banned on .online.${banMirrorTail(res)}`;
     case 'userUnbanned':
-      return `Unbanned on .online.${res && res.mirror === 'queued' ? ' Lifting it on their main record.' : ''}`;
+      return `Unbanned on .online.${unbanMirrorTail(res)}`;
     case 'adminIPBanResult': {
       const n = Math.max(0, Math.trunc(Number(res && res.ipsBanned) || 0));
       const notSaved = res && res.banSaved === false ? ' The account ban was not saved: press Ban to try again.' : '';
@@ -229,18 +287,30 @@ export function resultText(event, res) {
 }
 
 /**
+ * True when this answer is for request / sheet `{ mode, userId }`: the mode's
+ * answer event and the same player (an answer with no id, e.g. the refusal of
+ * a bad id, counts as this one).
+ */
+export function answersRequest(request, event, res) {
+  if (!request || typeof request !== 'object') return false;
+  if (RESULT_EVENT_FOR[request.mode] !== event) return false;
+  const rid = res && res.userId !== null && res.userId !== undefined ? Number(res.userId) : NaN;
+  return !(Number.isFinite(rid) && rid !== Number(request.userId));
+}
+
+/**
  * The open sheet after an answer: unchanged when the answer is not for it (a
  * different mode / player, or the sheet has not sent anything); null (closed)
- * on a success; kept open with the server's sentence on a refusal.
+ * on a success (answerOk); kept open with the toast sentence otherwise: the
+ * server's sentence on a refusal, and the IP ban's "The account ban was not
+ * saved" when banSaved is false (step 9 review F22: the reason stays typed).
  * sheet = { mode, userId, sent, pendingId, error }.
  */
 export function sheetAfterResult(sheet, event, res) {
   if (!sheet || typeof sheet !== 'object' || !sheet.sent) return sheet;
-  if (RESULT_EVENT_FOR[sheet.mode] !== event) return sheet;
-  const rid = res && res.userId !== null && res.userId !== undefined ? Number(res.userId) : NaN;
-  if (Number.isFinite(rid) && rid !== Number(sheet.userId)) return sheet;
-  if (!(res && res.success === false)) return null;
-  return { ...sheet, pendingId: 0, error: serverError(res) };
+  if (!answersRequest(sheet, event, res)) return sheet;
+  if (answerOk(res)) return null;
+  return { ...sheet, pendingId: 0, error: resultText(event, res) };
 }
 
 // ── the main-record line (a newer server's `localBanMirrors`) ────────────────
