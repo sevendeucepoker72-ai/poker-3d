@@ -10,6 +10,14 @@ import { getMaintenanceMode, subscribeMaintenanceMode, noteMaintenanceMode } fro
 import {
   staffRenamePayload, adminUserMatches, STAFF_RENAME_TIMEOUT_MS, STAFF_RENAME_UNAVAILABLE_TEXT,
 } from '../../utils/staffRename';
+// 2026-12-11 (player discipline step 9, P9-SPEC.md section 6) - Ban / IP Ban /
+// Unban / Kick / "Add to main record" open a reason + confirm sheet.
+import LocalBanSheet from './LocalBanSheet';
+import {
+  LOCAL_BAN_RESULT_EVENTS, LOCAL_BAN_TIMEOUT_MS, LOCAL_BAN_NO_ANSWER_TEXT, SUSPEND_IN_ADMIN_TEXT, ADD_TO_RECORD_TEXT,
+  BANNED_ONLY_TEXT, localBanPayload, optimisticBanPatch, resultText, sheetAfterResult, localBanDrawerView,
+  banChipText, bannedFilterShown, isBannedOnlyRow, bannedCountLine,
+} from '../../utils/localBanTools';
 import './AdminDashboard.css';
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -220,6 +228,14 @@ export default function AdminDashboard({ onClose }) {
   const [renamePending, setRenamePending] = useState(null);
   // { id } box: the "no answer in 8 s" timer (a box so the effect cleanup can clear it)
   const renameTimerRef = useRef({ id: null });
+  // 2026-12-11 (P9 section 6) - the open reason + confirm sheet:
+  // { mode, userId, sent, pendingId, error } (pendingId = the request in
+  // flight, 0 = none), its "no answer in 8 s" timer box and the request counter.
+  const [banSheet, setBanSheet] = useState(null);
+  const banTimerRef = useRef({ id: null });
+  const banRequestRef = useRef(0);
+  // "Banned only" list (shown only when the server sends banKind).
+  const [bannedOnly, setBannedOnly] = useState(false);
 
   useEffect(() => {
     const socket = getSocket();
@@ -236,8 +252,10 @@ export default function AdminDashboard({ onClose }) {
     // Batch 5 (2026-07-01): the admin actions now have real server handlers.
     // Reconcile the (optimistic) UI with server truth on each result, and
     // surface real failures instead of always showing success.
+    // 2026-12-11 (P9) - adminKickResult and adminIPBanResult moved to the
+    // local-ban listener below (LOCAL_BAN_RESULT_EVENTS).
     const RESULT_EVENTS = [
-      'adminAdjustChipsResult', 'adminKickResult', 'adminIPBanResult',
+      'adminAdjustChipsResult',
       'adminToggleAdminResult', 'adminBroadcastResult', 'adminMaintenanceResult',
       'adminForceCloseTableResult',
       // 2026-11-26 (names C-17) — staff rename: the toast + the refreshed list.
@@ -265,6 +283,21 @@ export default function AdminDashboard({ onClose }) {
       else setRenameDraft((d) => (d ? { ...d, error: (res && res.error) || 'Rename failed' } : d));
     };
     socket.on('adminSetDisplayNameResult', onRenameResult);
+    // 2026-12-11 (P9 section 6) - the answers to the local-ban sheet's one
+    // request (userBanned / userUnbanned had no listener before). Each shows
+    // its own sentence (resultText: the server's error on a refusal), closes
+    // the sheet on a success / keeps it open with the error on a refusal, and
+    // pulls the list back so the optimistic update is corrected. An older
+    // server's userBanned / userUnbanned { userId } is a plain success.
+    const banTimer = banTimerRef.current;
+    const onLocalBanResult = (event, res) => {
+      setBanSheet((s) => sheetAfterResult(s, event, res));
+      setActionMsg({ ok: !(res && res.success === false), text: resultText(event, res) });
+      socket.emit('getAdminStats');
+      setTimeout(() => setActionMsg(null), 5000);
+    };
+    const localBanHandlers = LOCAL_BAN_RESULT_EVENTS.map((e) => [e, (res) => onLocalBanResult(e, res)]);
+    localBanHandlers.forEach(([e, h]) => socket.on(e, h));
 
     // Batch 5b: real entry codes. Normalize server field names to the client
     // shape the codes UI already uses.
@@ -297,16 +330,52 @@ export default function AdminDashboard({ onClose }) {
       RESULT_EVENTS.forEach((e) => socket.off(e, onResult));
       socket.off('adminSetDisplayNameResult', onRenameResult);
       if (renameTimer.id) { clearTimeout(renameTimer.id); renameTimer.id = null; }
+      localBanHandlers.forEach(([e, h]) => socket.off(e, h));
+      if (banTimer.id) { clearTimeout(banTimer.id); banTimer.id = null; }
       socket.off('adminCodesList', onCodesList);
       socket.off('adminCodesGenerated', onCodesGenerated);
       socket.off('adminCodeRevoked', onCodeRevoked);
     };
   }, []);
 
-  const handleBan = (id) => { getSocket()?.emit('banUser', { userId: id }); setUsers((p) => p.map((u) => u.id === id ? { ...u, banned: true } : u)); };
-  const handleUnban = (id) => { getSocket()?.emit('unbanUser', { userId: id }); setUsers((p) => p.map((u) => u.id === id ? { ...u, banned: false } : u)); };
-  const handleKick = (id) => { getSocket()?.emit('adminKickPlayer', { userId: id }); };
-  const handleIPBan = (id) => { getSocket()?.emit('adminIPBan', { userId: id }); setUsers((p) => p.map((u) => u.id === id ? { ...u, banned: true } : u)); };
+  // 2026-12-11 (player discipline step 9, P9-SPEC.md section 6) - the four
+  // emergency tools no longer send at once: each opens the reason + confirm
+  // sheet in its mode (LocalBanSheet, inside the user drawer). The sheet's
+  // confirm sends ONE request (localBanPayload: banUser / adminIPBan /
+  // unbanUser / adminKickPlayer / adminMirrorLocalBan { userId, reason }) and
+  // then applies the same optimistic `banned` update these handlers applied
+  // before (ban / IP ban -> true, unban -> false). The button waits for the
+  // answer or 8 s. An older server ignores `reason`.
+  const openBanSheet = (mode, id) => setBanSheet({ mode, userId: id, sent: false, pendingId: 0, error: '' });
+  const handleBan = (id) => openBanSheet('ban', id);
+  const handleUnban = (id) => openBanSheet('unban', id);
+  const handleKick = (id) => openBanSheet('kick', id);
+  const handleIPBan = (id) => openBanSheet('ip_ban', id);
+  const handleAddToRecord = (id) => openBanSheet('mirror', id);
+  const closeBanSheet = () => {
+    const timer = banTimerRef.current;
+    if (timer.id) { clearTimeout(timer.id); timer.id = null; }
+    setBanSheet(null);
+  };
+  const confirmBanSheet = (reason) => {
+    const sheet = banSheet;
+    if (!sheet || sheet.pendingId) return;
+    const r = localBanPayload(sheet.mode, sheet.userId, reason);
+    if (r.error) { setBanSheet((s) => (s ? { ...s, error: r.error } : s)); return; }
+    const socket = getSocket();
+    if (!socket?.connected) { setBanSheet((s) => (s ? { ...s, error: 'Not connected.' } : s)); return; }
+    const timer = banTimerRef.current;
+    if (timer.id) clearTimeout(timer.id);
+    banRequestRef.current += 1;
+    const requestId = banRequestRef.current;
+    setBanSheet((s) => (s ? { ...s, sent: true, pendingId: requestId, error: '' } : s));
+    timer.id = setTimeout(() => {
+      timer.id = null;
+      setBanSheet((s) => (s && s.pendingId === requestId ? { ...s, pendingId: 0, error: LOCAL_BAN_NO_ANSWER_TEXT } : s));
+    }, LOCAL_BAN_TIMEOUT_MS);
+    socket.emit(r.event, r.payload);
+    setUsers((p) => p.map((u) => (u.id === sheet.userId ? optimisticBanPatch(u, sheet.mode) : u)));
+  };
   const handleToggleAdmin = (id) => { getSocket()?.emit('adminToggleAdmin', { userId: id }); setUsers((p) => p.map((u) => u.id === id ? { ...u, isAdmin: !u.isAdmin } : u)); };
   const handleAdjustChips = () => {
     if (!chipAdj.userId || !chipAdj.amount) return;
@@ -360,7 +429,12 @@ export default function AdminDashboard({ onClose }) {
   };
 
   // Search by login username OR display name (a staff rename finds the player by the name players see).
-  const filteredUsers = users.filter((u) => adminUserMatches(u, searchQuery));
+  // 2026-12-11 (P9) - "Banned only" keeps banKind 'ban' rows (merged / retired
+  // accounts not counted); the toggle exists only when the server sends banKind.
+  const showBannedFilter = bannedFilterShown(users);
+  const bannedFilterOn = bannedOnly && showBannedFilter;
+  const filteredUsers = users.filter((u) => adminUserMatches(u, searchQuery) && (!bannedFilterOn || isBannedOnlyRow(u)));
+  const localBanMirrors = stats ? stats.localBanMirrors : undefined;
 
   // ── Shared styles ──
   const inp = {
@@ -790,8 +864,25 @@ export default function AdminDashboard({ onClose }) {
         </div>
       )}
 
+      {/* 2026-12-11 (P9) - only when the server sends banKind (an older server never does). */}
+      {showBannedFilter && (
+        <>
+          <label className="admin-banned-filter">
+            <input type="checkbox" checked={bannedOnly} onChange={(e) => setBannedOnly(e.target.checked)} />
+            {BANNED_ONLY_TEXT}
+          </label>
+          {bannedOnly && <div className="admin-banned-count">{bannedCountLine(users)}</div>}
+        </>
+      )}
+
       <div className="admin-user-list">
-        {filteredUsers.map((user) => (
+        {filteredUsers.map((user) => {
+          // 2026-12-11 (P9) - the local-ban lines of this user's drawer: each is
+          // gated on a field an older server never sends (banKind,
+          // masterUserId, localBanMirrors).
+          const banView = localBanDrawerView(user, localBanMirrors);
+          const chip = banChipText(user);
+          return (
           <div key={user.id}>
             <div className="admin-user-row" style={{ cursor: 'pointer' }} onClick={() => setSelectedUser(selectedUser?.id === user.id ? null : user)}>
               <div className="admin-user-info">
@@ -805,7 +896,7 @@ export default function AdminDashboard({ onClose }) {
                 </div>
               </div>
               <div className="admin-user-actions">
-                {user.banned && <span className="admin-user-banned">Banned</span>}
+                {chip && <span className="admin-user-banned">{chip}</span>}
                 <span style={{ color: '#444', fontSize: '0.65rem' }}>{selectedUser?.id === user.id ? '▲' : '▼'}</span>
               </div>
             </div>
@@ -833,12 +924,14 @@ export default function AdminDashboard({ onClose }) {
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button onClick={() => setChipAdj({ userId: user.id, amount: '', reason: '' })} style={btn('rgba(251,191,36,0.12)', '#FBBF24', 'rgba(251,191,36,0.25)')}>Adjust Chips</button>
-                  {!user.isAdmin && (
+                  {!user.isAdmin && !banView.hideBanButtons && (
                     user.banned
                       ? <button onClick={() => handleUnban(user.id)} style={btn('rgba(74,222,128,0.15)', '#4ADE80', 'rgba(74,222,128,0.3)')}>Unban</button>
                       : <button onClick={() => handleBan(user.id)} style={btn('rgba(147,197,253,0.15)', '#93C5FD', 'rgba(147,197,253,0.3)')}>Ban</button>
                   )}
-                  <button onClick={() => handleIPBan(user.id)} style={btn('rgba(147,197,253,0.1)', '#93C5FD', 'rgba(147,197,253,0.2)')}>IP Ban</button>
+                  {!banView.hideBanButtons && (
+                    <button onClick={() => handleIPBan(user.id)} style={btn('rgba(147,197,253,0.1)', '#93C5FD', 'rgba(147,197,253,0.2)')}>IP Ban</button>
+                  )}
                   <button onClick={() => handleKick(user.id)} style={btn('rgba(255,255,255,0.06)', '#aaa', 'rgba(255,255,255,0.12)')}>Kick</button>
                   <button onClick={() => handleToggleAdmin(user.id)} style={btn('rgba(251,191,36,0.08)', '#FBBF24', 'rgba(251,191,36,0.2)')}>
                     {user.isAdmin ? 'Remove Admin' : 'Make Admin'}
@@ -847,6 +940,39 @@ export default function AdminDashboard({ onClose }) {
                     Rename
                   </button>
                 </div>
+                {/* 2026-12-11 (P9 section 6) - a merge tombstone / the retired admin
+                    seed: Ban, Unban and IP Ban are hidden and this says why. */}
+                {banView.systemNote && <div className="admin-system-ban-note">{banView.systemNote}</div>}
+                {/* The admin app's profile (a newer server's master id; never a tombstone):
+                    a suspension there has a rule and a message to the player. */}
+                {banView.suspendUrl && (
+                  <a className="admin-suspend-in-admin-link" href={banView.suspendUrl} target="_blank" rel="noopener noreferrer">
+                    {SUSPEND_IN_ADMIN_TEXT}
+                  </a>
+                )}
+                {/* Is this .online ban on their main record (a note)? Only with localBanMirrors. */}
+                {banView.mirrorLine && (
+                  <div className="admin-ban-mirror-status">
+                    <span>{banView.mirrorLine}</span>
+                    {banView.canAddToRecord && (
+                      <button type="button" className="admin-add-to-record-btn" onClick={() => handleAddToRecord(user.id)}>
+                        {ADD_TO_RECORD_TEXT}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {/* The reason + confirm sheet of Ban / IP Ban / Unban / Kick / Add to main record. */}
+                {banSheet?.userId === user.id && (
+                  <LocalBanSheet
+                    key={`${banSheet.mode}:${user.id}`}
+                    mode={banSheet.mode}
+                    user={user}
+                    pending={!!banSheet.pendingId}
+                    error={banSheet.error}
+                    onCancel={closeBanSheet}
+                    onConfirm={confirmBanSheet}
+                  />
+                )}
                 {/* names C-17 — staff rename (site admins; audited by the game server). */}
                 {renameDraft?.userId === user.id && (
                   <div className="admin-rename-form" style={{ marginTop: 10, background: 'rgba(147,197,253,0.06)', border: '1px solid rgba(147,197,253,0.2)', borderRadius: 8, padding: 10 }}>
@@ -873,7 +999,8 @@ export default function AdminDashboard({ onClose }) {
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
         {filteredUsers.length === 0 && <div style={{ textAlign: 'center', padding: '20px', color: '#555' }}>No users found</div>}
       </div>
     </>

@@ -1795,3 +1795,15 @@ report-player-button
 replay-report-btn
 report-player-sheet
 Report a player in this hand
+# 2026-12-11 (player discipline step 9, the .online local-ban clean-up; P9-SPEC.md section 6, OWNER DEFAULT
+# 2026-12-14: the main-record mirror is a NOTE only). Staff-only admin dashboard: Ban / IP Ban / Unban / Kick
+# open a reason + confirm sheet (LocalBanSheet, inside the user drawer) and send ONE request with the reason;
+# a gold link "Suspend with notice in the admin app" (a newer poker-server's masterUserId); the main-record
+# line + "Add to main record" (adminMirrorLocalBan, only with the server's localBanMirrors); the "Banned only"
+# list (only with banKind). An older poker-server ignores the reason and gets today's dashboard + the sheet.
+admin-local-ban-sheet
+admin-suspend-in-admin-link
+Suspend with notice in the admin app
+adminMirrorLocalBan
+admin-banned-filter
+admin-ban-mirror-status

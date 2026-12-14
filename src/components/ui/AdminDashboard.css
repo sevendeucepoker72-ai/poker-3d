@@ -234,3 +234,162 @@
   color: #60A5FA;
   font-size: 1.1rem;
 }
+
+/* ── 2026-12-11 player discipline step 9 (P9-SPEC.md section 6) ──
+   Staff only: the reason + confirm sheet of Ban / IP Ban / Unban / Kick /
+   Add to main record (LocalBanSheet, inside the user drawer), the admin-app
+   link, the main-record line and the Banned only list. Navy panel, blue text,
+   gold #ffd24a; no red. */
+.admin-local-ban-sheet {
+  margin-top: 10px;
+  background: #0b1f3a;
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  border-radius: 10px;
+  padding: 12px;
+  color: #cfe0ff;
+}
+
+.admin-local-ban-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #ffd24a;
+  margin-bottom: 6px;
+}
+
+.admin-local-ban-body {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #cfe0ff;
+}
+
+.admin-local-ban-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.72rem;
+  color: #93C5FD;
+}
+
+.admin-local-ban-reason {
+  width: 100%;
+  min-height: 64px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(147, 197, 253, 0.3);
+  background: rgba(8, 20, 52, 0.85);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-family: inherit;
+  resize: vertical;
+  outline: none;
+}
+
+.admin-local-ban-reason:focus {
+  border-color: rgba(255, 210, 74, 0.6);
+}
+
+.admin-local-ban-count {
+  margin-top: 3px;
+  font-size: 0.68rem;
+  color: #8298c4;
+  text-align: right;
+}
+
+.admin-local-ban-error {
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: #93C5FD;
+}
+
+.admin-local-ban-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.admin-local-ban-cancel {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  color: #aaaaaa;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.admin-local-ban-confirm {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  background: #0b1f3a;
+  color: #ffd24a;
+  border: 1px solid #ffd24a;
+}
+
+.admin-local-ban-cancel:disabled,
+.admin-local-ban-confirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admin-suspend-in-admin-link {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ffd24a;
+  text-decoration: underline;
+}
+
+.admin-ban-mirror-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: #93C5FD;
+}
+
+.admin-add-to-record-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(147, 197, 253, 0.12);
+  color: #93C5FD;
+  border: 1px solid rgba(147, 197, 253, 0.3);
+}
+
+.admin-system-ban-note {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: #cfe0ff;
+}
+
+.admin-banned-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 0.78rem;
+  color: #cfe0ff;
+  cursor: pointer;
+}
+
+.admin-banned-filter input {
+  accent-color: #ffd24a;
+}
+
+.admin-banned-count {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  color: #93C5FD;
+}
