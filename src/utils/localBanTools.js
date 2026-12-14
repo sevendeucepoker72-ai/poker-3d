@@ -219,6 +219,21 @@ export function usersAfterNoAnswer(users, request, statsSeqNow) {
   return users.map((u) => (u && u.id === request.userId ? restoreBanFields(u, request.before) : u));
 }
 
+// Fix round 2 (G06): poker-server refuses getAdminStats with
+// adminStats { error: 'Access denied', code } where `code` is the admin
+// gate's reason (live 55f11a8 and step 9 alike). 'admin_check_unavailable'
+// means the master API did not answer the admin check, NOT that this staff
+// member is not an admin - and it is exactly what the no-answer timer's
+// re-ask (F21) meets when the admin check is down. The dashboard keeps the
+// list it shows (with a blue note); only a definite answer (not_site_admin,
+// not_signed_in, or no code from an older server) shows "Access denied".
+export const ADMIN_CHECK_UNAVAILABLE_TEXT = 'The game server could not check your admin access right now, so the list was not refreshed.';
+
+/** True for an adminStats refusal that means "the admin check is unavailable" (not "not an admin"). */
+export function adminCheckUnavailable(data) {
+  return !!data && typeof data === 'object' && !!data.error && data.code === 'admin_check_unavailable';
+}
+
 // ── the answers ────────────────────────────────────────────────────────────
 
 const ERROR_MAX = 300;
@@ -239,19 +254,26 @@ function banMirrorTail(res) {
   }
 }
 
+// Fix round 2 (G05): an unban whose mirror failed (enqueue_failed,
+// actor_not_linked) closes nothing, but the game server does not say whether
+// a note is open (a ban that was never added left none), so the tail only
+// says what to do IF there is one. Staff-only.
+const UNBAN_NOTE_MAYBE_OPEN_TAIL = ' If their main record has a .online ban note, close it in the admin app.';
+
 /**
  * The toast tail for an unban's `mirror` (no field = an older server:
- * nothing). 'queued' closes the note; an unban that was not queued
- * (step 9 review F17) leaves the note open, and nothing on the game server
- * closes it later, so staff are told to close it by hand.
+ * nothing). 'queued' closes the note; a failed unban mirror (step 9 review
+ * F17: enqueue_failed / actor_not_linked) leaves any open note open, and
+ * nothing on the game server closes it later, so staff are told to close it
+ * by hand if there is one. 'not_linked' (no main record) and 'not_needed'
+ * add nothing.
  */
 function unbanMirrorTail(res) {
   switch (res && res.mirror) {
     case 'queued': return ' Lifting it on their main record.';
     case 'enqueue_failed':
-    case 'not_linked':
     case 'actor_not_linked':
-      return ' The note on their main record was not closed: close it in the admin app.';
+      return UNBAN_NOTE_MAYBE_OPEN_TAIL;
     default: return '';
   }
 }
@@ -264,6 +286,19 @@ export function answerOk(res) {
   return !(res && (res.success === false || res.banSaved === false));
 }
 
+// The IP ban's banSaved false: the toast says what the spec says (the
+// drawer's Ban opens a new sheet). Fix round 2 (G07): the IP Ban sheet that
+// stays open (F22) says what ITS confirm does: it runs the IP ban again with
+// the reason still typed, and that saves the account ban too. Staff-only.
+const IP_BAN_NOT_SAVED_TOAST = ' The account ban was not saved: press Ban to try again.';
+const IP_BAN_NOT_SAVED_SHEET = ' The account ban was not saved: press IP ban below to try again.';
+
+function ipBanText(res, notSavedTail) {
+  const n = Math.max(0, Math.trunc(Number(res && res.ipsBanned) || 0));
+  const notSaved = res && res.banSaved === false ? notSavedTail : '';
+  return `IP ban done: ${n} IP address(es) blocked.${notSaved}${banMirrorTail(res)}`;
+}
+
 /** The toast text for one of LOCAL_BAN_RESULT_EVENTS. */
 export function resultText(event, res) {
   if (res && res.success === false) return serverError(res);
@@ -272,11 +307,8 @@ export function resultText(event, res) {
       return `Banned on .online.${banMirrorTail(res)}`;
     case 'userUnbanned':
       return `Unbanned on .online.${unbanMirrorTail(res)}`;
-    case 'adminIPBanResult': {
-      const n = Math.max(0, Math.trunc(Number(res && res.ipsBanned) || 0));
-      const notSaved = res && res.banSaved === false ? ' The account ban was not saved: press Ban to try again.' : '';
-      return `IP ban done: ${n} IP address(es) blocked.${notSaved}${banMirrorTail(res)}`;
-    }
+    case 'adminIPBanResult':
+      return ipBanText(res, IP_BAN_NOT_SAVED_TOAST);
     case 'adminKickResult':
       return 'Kicked.';
     case 'adminMirrorLocalBanResult':
@@ -299,18 +331,32 @@ export function answersRequest(request, event, res) {
 }
 
 /**
+ * The sentence a sheet kept open by an answer shows: the toast's
+ * (resultText), except the IP ban whose account ban was not saved, where the
+ * sheet names its own confirm ("press IP ban below"; fix round 2, G07).
+ */
+export function sheetErrorText(event, res) {
+  if (event === 'adminIPBanResult' && res && res.success !== false && res.banSaved === false) {
+    return ipBanText(res, IP_BAN_NOT_SAVED_SHEET);
+  }
+  return resultText(event, res);
+}
+
+/**
  * The open sheet after an answer: unchanged when the answer is not for it (a
  * different mode / player, or the sheet has not sent anything); null (closed)
- * on a success (answerOk); kept open with the toast sentence otherwise: the
+ * on a success (answerOk); kept open with sheetErrorText otherwise: the
  * server's sentence on a refusal, and the IP ban's "The account ban was not
- * saved" when banSaved is false (step 9 review F22: the reason stays typed).
+ * saved" when banSaved is false (step 9 review F22: the reason stays typed;
+ * pressing the sheet's IP ban again runs the IP ban again, which saves the
+ * account ban too).
  * sheet = { mode, userId, sent, pendingId, error }.
  */
 export function sheetAfterResult(sheet, event, res) {
   if (!sheet || typeof sheet !== 'object' || !sheet.sent) return sheet;
   if (!answersRequest(sheet, event, res)) return sheet;
   if (answerOk(res)) return null;
-  return { ...sheet, pendingId: 0, error: resultText(event, res) };
+  return { ...sheet, pendingId: 0, error: sheetErrorText(event, res) };
 }
 
 // ── the main-record line (a newer server's `localBanMirrors`) ────────────────

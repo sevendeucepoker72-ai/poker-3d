@@ -18,6 +18,7 @@ import {
   BANNED_ONLY_TEXT, localBanPayload, optimisticBanPatch, resultText, sheetAfterResult, localBanDrawerView,
   banChipText, bannedFilterShown, isBannedOnlyRow, bannedCountLine,
   answerOk, answersRequest, banFieldsBefore, usersAfterNoAnswer,
+  adminCheckUnavailable, ADMIN_CHECK_UNAVAILABLE_TEXT,
 } from '../../utils/localBanTools';
 import './AdminDashboard.css';
 
@@ -247,7 +248,21 @@ export default function AdminDashboard({ onClose }) {
   useEffect(() => {
     const socket = getSocket();
     if (!socket) { setLoading(false); return; }
+    // Fix round 2 (G06): only a definite "not an admin" answer shows Access
+    // denied. "The admin check is unavailable" (e.g. the answer to the
+    // no-answer timer's re-ask, F21) keeps the list on screen, and says so in
+    // a blue note when no other toast is showing (the first load still shows
+    // Access denied: there is no list yet).
     const handleStats = (data) => {
+      if (data.error && adminCheckUnavailable(data)) {
+        setLoading(false);
+        if (statsSeqRef.current > 0) {
+          const note = { ok: false, text: ADMIN_CHECK_UNAVAILABLE_TEXT };
+          setActionMsg((m) => m || note);
+          setTimeout(() => setActionMsg((m) => (m === note ? null : m)), 5000);
+        }
+        return;
+      }
       if (data.error) { setIsAdmin(false); setLoading(false); return; }
       statsSeqRef.current += 1;
       setIsAdmin(true); setStats(data); setUsers(data.users || []);

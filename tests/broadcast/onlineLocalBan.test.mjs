@@ -246,13 +246,21 @@ test('sheetAfterResult: only the sheet that sent, same mode and player; success 
   }
 });
 
-// 2026-12-14 (step 9 review F17) - an unban that was not queued leaves the
-// main-record note open and nothing on the game server closes it later: the
-// staff toast says so. 'queued' / 'not_needed' / an older server unchanged.
-test('F17: resultText userUnbanned - a mirror that was not queued tells staff to close the note by hand', () => {
-  const tail = ' The note on their main record was not closed: close it in the admin app.';
-  for (const mirror of ['enqueue_failed', 'not_linked', 'actor_not_linked']) {
+// 2026-12-14 (step 9 review F17) - an unban whose mirror failed leaves any
+// open main-record note open and nothing on the game server closes it later:
+// the staff toast says so. 'queued' / 'not_needed' / an older server unchanged.
+// Fix round 2 (G05): the server does not say whether a note IS open (a ban
+// that was never added left none), so the tail is conditional, and an account
+// with no main record ('not_linked') gets no tail at all.
+test('F17 / G05: resultText userUnbanned - a failed unban mirror tells staff to close a note IF there is one', () => {
+  const tail = ' If their main record has a .online ban note, close it in the admin app.';
+  for (const mirror of ['enqueue_failed', 'actor_not_linked']) {
     assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror }), `Unbanned on .online.${tail}`, mirror);
+  }
+  // G05: never linked = no main record, no note: nothing claimed about one
+  assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror: 'not_linked' }), 'Unbanned on .online.');
+  for (const mirror of ['enqueue_failed', 'not_linked', 'actor_not_linked', 'queued', 'not_needed']) {
+    assert.ok(!T.resultText('userUnbanned', { success: true, userId: 12, mirror }).includes('was not closed'), `no definite claim: ${mirror}`);
   }
   assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror: 'queued' }), 'Unbanned on .online. Lifting it on their main record.');
   assert.equal(T.resultText('userUnbanned', { success: true, userId: 12, mirror: 'not_needed' }), 'Unbanned on .online.');
@@ -277,9 +285,21 @@ test('F22: answerOk / sheetAfterResult - banSaved false is not a success and kee
   assert.equal(T.answerOk(undefined), true);
   const ipSheet = { mode: 'ip_ban', userId: 12, sent: true, pendingId: 4, error: '' };
   const notSaved = { success: true, userId: 12, ipsBanned: 1, banSaved: false };
+  // Fix round 2 (G07): the kept IP Ban sheet names ITS confirm (it runs the IP
+  // ban again with the reason still typed, which saves the account ban too);
+  // the toast keeps the spec's "press Ban" (the drawer's Ban, a new sheet).
   assert.deepEqual(T.sheetAfterResult(ipSheet, 'adminIPBanResult', notSaved),
-    { ...ipSheet, pendingId: 0, error: 'IP ban done: 1 IP address(es) blocked. The account ban was not saved: press Ban to try again.' });
-  assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', notSaved).error, T.resultText('adminIPBanResult', notSaved), 'the toast sentence');
+    { ...ipSheet, pendingId: 0, error: 'IP ban done: 1 IP address(es) blocked. The account ban was not saved: press IP ban below to try again.' });
+  assert.equal(T.resultText('adminIPBanResult', notSaved), 'IP ban done: 1 IP address(es) blocked. The account ban was not saved: press Ban to try again.', 'the toast: spec text, unchanged');
+  assert.ok(!T.sheetAfterResult(ipSheet, 'adminIPBanResult', notSaved).error.includes('press Ban'), 'the sheet never sends staff to the drawer\'s Ban');
+  assert.equal(T.sheetCopy('ip_ban', { name: 'X', linked: true }).confirm, 'IP ban', 'the sentence names the sheet\'s own confirm');
+  assert.ok(T.sheetErrorText('adminIPBanResult', notSaved).includes(`press ${T.sheetCopy('ip_ban', {}).confirm} below`));
+  // every other kept-open sentence is the toast's
+  assert.equal(T.sheetErrorText('adminIPBanResult', { success: false, userId: 12, error: 'Pick a player first.' }), 'Pick a player first.');
+  assert.equal(T.sheetErrorText('userBanned', { success: false, userId: 12, error: 'The ban was not saved. Try again.' }), 'The ban was not saved. Try again.');
+  assert.equal(T.sheetErrorText('adminIPBanResult', { success: false, banSaved: false }), 'Action failed', 'a refusal is a refusal');
+  assert.equal(T.sheetErrorText('adminIPBanResult', { success: true, ipsBanned: 2, banSaved: true }), T.resultText('adminIPBanResult', { success: true, ipsBanned: 2, banSaved: true }));
+  assert.equal(T.sheetErrorText('adminIPBanResult', null), T.resultText('adminIPBanResult', null));
   assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', { success: true, userId: 12, ipsBanned: 1, banSaved: true, mirror: 'queued' }), null);
   assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', { success: true, userId: 12, ipsBanned: 2, awayTournamentEntriesDisqualified: 0 }), null, 'the live server');
   assert.equal(T.sheetAfterResult(ipSheet, 'adminIPBanResult', { ...notSaved, userId: 99 }), ipSheet, 'another player');
@@ -367,6 +387,39 @@ test('F21 static: the no-answer timer puts the row back and asks for the list; a
   assert.ok(dash.includes('const closeBanSheet = () => setBanSheet(null);'));
   // the list count moves only when a real list replaces the rows
   assert.match(dash, /if \(data\.error\) \{ setIsAdmin\(false\); setLoading\(false\); return; \}\s*statsSeqRef\.current \+= 1;\s*setIsAdmin\(true\); setStats\(data\); setUsers\(data\.users \|\| \[\]\);/);
+});
+
+// Fix round 2 (G06): the F21 timer's re-ask meets the server's "admin check
+// unavailable" refusal (live 55f11a8 and step 9: adminStats { error:
+// 'Access denied', code: adminGate.reason }). That is not a "not an admin"
+// answer: the list stays, with a blue note; only a definite answer shows
+// Access denied.
+test('G06: adminCheckUnavailable - only a definite "not an admin" answer shows Access denied', () => {
+  assert.equal(T.adminCheckUnavailable({ error: 'Access denied', code: 'admin_check_unavailable' }), true);
+  for (const code of ['not_site_admin', 'not_signed_in', undefined, null, '']) {
+    assert.equal(T.adminCheckUnavailable({ error: 'Access denied', code }), false, `definite: ${code}`);
+  }
+  assert.equal(T.adminCheckUnavailable({ error: 'Access denied' }), false, 'an older server (no code): definite, as before');
+  assert.equal(T.adminCheckUnavailable({ code: 'admin_check_unavailable' }), false, 'no error = a list');
+  assert.equal(T.adminCheckUnavailable({ users: [] }), false);
+  assert.equal(T.adminCheckUnavailable(null), false);
+  assert.equal(T.adminCheckUnavailable(undefined), false);
+  assert.equal(T.ADMIN_CHECK_UNAVAILABLE_TEXT, 'The game server could not check your admin access right now, so the list was not refreshed.');
+  // the dashboard: the unavailable branch comes FIRST, never sets isAdmin, never counts a list
+  const dash = stripComments(readSrc('components/ui/AdminDashboard.jsx'));
+  const fn = dash.slice(dash.indexOf('const handleStats = (data) => {'), dash.indexOf("socket.on('adminStats', handleStats);"));
+  assert.ok(fn.length > 100, 'handleStats was found');
+  const unavailableAt = fn.indexOf('if (data.error && adminCheckUnavailable(data)) {');
+  const deniedAt = fn.indexOf('if (data.error) { setIsAdmin(false); setLoading(false); return; }');
+  assert.ok(unavailableAt > 0 && unavailableAt < deniedAt, 'checked before the Access-denied branch');
+  const branch = fn.slice(unavailableAt, deniedAt);
+  assert.ok(!branch.includes('setIsAdmin('), 'the list stays: isAdmin untouched');
+  assert.ok(!branch.includes('statsSeqRef.current +='), 'not a fresh list');
+  assert.ok(branch.includes('setLoading(false);') && branch.includes('return;'));
+  assert.ok(branch.includes('if (statsSeqRef.current > 0) {'), 'the note only over a list already shown');
+  assert.ok(branch.includes('const note = { ok: false, text: ADMIN_CHECK_UNAVAILABLE_TEXT };'), 'blue (ok false), never red');
+  assert.ok(branch.includes('setActionMsg((m) => m || note);'), 'never hides a result toast');
+  assert.ok(branch.includes('setActionMsg((m) => (m === note ? null : m))'), 'clears only its own note');
 });
 
 // ── the main-record line ───────────────────────────────────────────────────
@@ -631,6 +684,8 @@ test('copy: no registered sign, no emojis, no exclamation marks in the new staff
   for (const mirror of ['enqueue_failed', 'not_linked', 'actor_not_linked']) copies.push(T.resultText('userUnbanned', { success: true, mirror }));
   for (const s of ['sent', 'pending', 'not_linked', 'actor_not_linked', 'refused']) copies.push(T.mirrorStatusText({ op: 'ban', status: s, code: 'player_not_found' }));
   copies.push(T.LOCAL_BAN_NO_ANSWER_TEXT, T.SYSTEM_BAN_NOTE.merged, T.SYSTEM_BAN_NOTE.retired, T.bannedCountLine([]));
+  // fix round 2: the kept IP Ban sheet's sentence (G07) and the admin-check note (G06)
+  copies.push(T.sheetErrorText('adminIPBanResult', { success: true, ipsBanned: 1, banSaved: false }), T.ADMIN_CHECK_UNAVAILABLE_TEXT);
   for (const s of copies) assert.ok(!s.includes('!'), `no exclamation mark: ${s}`);
 });
 
