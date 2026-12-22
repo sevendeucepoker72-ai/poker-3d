@@ -5,8 +5,8 @@
   inset: 0;
   z-index: 1000;
   background: rgba(0, 0, 0, 0.75);
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -20,8 +20,8 @@
 
 .hotkey-panel {
   background: linear-gradient(135deg, rgba(14, 14, 36, 0.97), rgba(26, 16, 46, 0.97));
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(74, 74, 106, 0.5);
   border-radius: 14px;
   padding: 24px 28px;

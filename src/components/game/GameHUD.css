@@ -1118,8 +1118,8 @@
   inset: 0;
   z-index: 200;
   background: rgba(0, 0, 0, 0.75);
-  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1134,8 +1134,8 @@
 
 .showdown-panel {
   background: linear-gradient(135deg, rgba(14, 14, 36, 0.97), rgba(26, 16, 46, 0.97));
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 2px solid #ffd24a;
   border-radius: 16px;
   padding: 24px 32px;
@@ -1340,8 +1340,8 @@
   max-height: 60vh;
   overflow-y: auto;
   background: rgba(14, 14, 30, 0.92);
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(74,74,106,0.4);
   border-radius: 10px;
   padding: 12px;
@@ -1552,8 +1552,8 @@
 
 .chat-body {
   background: rgba(14, 14, 30, 0.88);
-  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(58,58,90,0.4);
   border-radius: 8px 0 0 0;
   display: flex;
@@ -2117,8 +2117,8 @@
   border: 1px solid #ffd24a;
   border-radius: 8px;
   background: rgba(120, 160, 255, 0.15);
-  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   color: #ffd24a;
   font-size: 0.85rem;
   font-weight: 600;
@@ -2146,8 +2146,8 @@
   inset: 0;
   z-index: 50;
   background: rgba(0, 0, 0, 0.7);
-  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2188,8 +2188,8 @@
   left: 50%;
   transform: translate(-50%, -50%);
   background: linear-gradient(135deg, rgba(14, 14, 36, 0.97), rgba(26, 16, 46, 0.97));
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 2px solid #EAB308;
   border-radius: 12px;
   padding: 16px 24px;
@@ -2585,8 +2585,8 @@
   gap: 6px;
   padding: 14px 24px;
   background: linear-gradient(180deg, rgba(10, 10, 26, 0.92) 0%, rgba(10, 10, 26, 0.8) 100%);
-  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   color: #ffd24a;
   font-size: 1.1rem;
   font-weight: 600;
@@ -3102,8 +3102,8 @@
   gap: 8px;
   z-index: 200;
   box-shadow: 0 -8px 40px rgba(37,99,235,0.25), 0 8px 32px rgba(0,0,0,0.7);
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 .raise-panel-close {
@@ -3377,8 +3377,8 @@
   border: 1px solid rgba(120, 160, 255,0.55);
   border-radius: 12px;
   box-shadow: 0 4px 24px rgba(120, 160, 255,0.2), 0 8px 32px rgba(0,0,0,0.6);
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   z-index: 400;
   cursor: pointer;
   animation: toast-slide-in 0.35s cubic-bezier(0.34,1.56,0.64,1);
@@ -3611,8 +3611,8 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
   font-family: inherit;
   pointer-events: none;
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   transition: border-color 0.25s, box-shadow 0.25s, transform 0.2s;
 }
 .hand-strength-portal .hsp-bar {
@@ -4084,8 +4084,8 @@
   z-index: 6;       /* below seat pods (z:10) so it never overlaps nameplates */
   pointer-events: none;
   white-space: nowrap;
-  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 2px 10px rgba(0,0,0,0.4);
 }
 .table-pot-odds--good {
@@ -4856,8 +4856,8 @@
   gap: 4px;
   padding: 7px 14px 8px;
   background: rgba(6, 6, 20, 0.95);
-  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border-top: 1px solid rgba(255,255,255,0.08);
   box-shadow: 0 -4px 20px rgba(0,0,0,0.4);
   z-index: 99;

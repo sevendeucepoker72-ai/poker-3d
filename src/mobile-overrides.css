@@ -1452,10 +1452,14 @@ input, textarea {
    unaffected.
 
    Platform sweep 2026-12-22 (p3d-phone-no-blur-rule-dropped): write
-   -webkit-backdrop-filter FIRST, then backdrop-filter, here and in every
-   rule. The build's CSS minifier (lightningcss, our browser targets)
-   drops the unprefixed line when it comes first, and Chrome reads only
-   the unprefixed one (tests/broadcast/backdropFilterOrder.test.mjs). */
+   -webkit-backdrop-filter FIRST, then backdrop-filter, in every no-blur
+   (`none`) rule. The build's CSS minifier (lightningcss, our browser
+   targets) drops the unprefixed line when it comes first, and Chrome
+   reads only the unprefixed one
+   (tests/broadcast/backdropFilterOrder.test.mjs). The blur(Npx) rules in
+   other files that are still written unprefixed-first are left as they
+   are ON PURPOSE: flipping them turns blur back on in desktop Chrome /
+   Firefox, a look change held for the owner. */
 @media (max-width: 767px) {
   * {
     -webkit-backdrop-filter: none !important;
