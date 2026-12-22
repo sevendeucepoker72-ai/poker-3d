@@ -11,7 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [20.x]
+        # 2026-12-22 (platform sweep) - 24.x, the Node that builds and deploys
+        # locally. The node:test suites use module.registerHooks (Node 22.15+),
+        # so on 20.x `npm test` failed to load them and CI was red.
+        node-version: [24.x]
 
     steps:
       - uses: actions/checkout@v4
