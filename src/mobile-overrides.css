@@ -1449,11 +1449,17 @@ input, textarea {
 
    Applied via a catch-all `*` selector inside a max-width: 767px media
    query so we don't have to touch 54 individual rules. Desktop is
-   unaffected. */
+   unaffected.
+
+   Platform sweep 2026-12-22 (p3d-phone-no-blur-rule-dropped): write
+   -webkit-backdrop-filter FIRST, then backdrop-filter, here and in every
+   rule. The build's CSS minifier (lightningcss, our browser targets)
+   drops the unprefixed line when it comes first, and Chrome reads only
+   the unprefixed one (tests/broadcast/backdropFilterOrder.test.mjs). */
 @media (max-width: 767px) {
   * {
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 
@@ -1486,8 +1492,8 @@ input, textarea {
   .adv-toolbar,
   .chat-panel,
   .pwa-install-banner {
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
     background: rgba(0, 0, 0, 0.7) !important;
   }
 }

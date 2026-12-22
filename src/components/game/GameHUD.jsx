@@ -54,6 +54,8 @@ import { playerKeyOf } from '../../utils/playerKeys';
 import { lastOwnHandOf } from '../../utils/handLog';
 // Sit & Go fix-all F7 — a paid bust's place + prize line.
 import { bustBannerPrizeLine, tournamentResultFrom } from '../../utils/tournamentFinish';
+// Platform sweep 2026-12-22 (p3d-bust-banner-ordinal) — the bust banner's place.
+import { ordinal } from '../../utils/qualifierList';
 import { useTournamentRegistrationStore } from '../../store/tournamentRegistrationStore';
 import { useProgressStore } from '../../store/progressStore';
 import { useEquityWorker } from '../../hooks/useEquityWorker';
@@ -4873,7 +4875,8 @@ export default function GameHUD() {
                     </div>
                   ) : (
                     <div style={{ color: '#fcd34d', fontWeight: 800, fontSize: '1.1rem' }}>
-                      You placed {eliminatedPosition.position}{eliminatedPosition.position === 1 ? 'st' : eliminatedPosition.position === 2 ? 'nd' : eliminatedPosition.position === 3 ? 'rd' : 'th'}
+                      {/* Platform sweep 2026-12-22 (p3d-bust-banner-ordinal) — 21st / 22nd / 23rd / 11th-13th. */}
+                      You placed {ordinal(eliminatedPosition.position)}
                     </div>
                   )}
                   <div style={{ color: '#888', fontSize: '0.8rem' }}>

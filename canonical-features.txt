@@ -1807,3 +1807,7 @@ Suspend with notice in the admin app
 adminMirrorLocalBan
 admin-banned-filter
 admin-ban-mirror-status
+# 2026-12-22 platform sweep (p3d-phone-no-blur-rule-dropped) - the phone no-blur rule (mobile-overrides.css)
+# keeps BOTH forms in the built CSS. Written unprefixed-first, the minifier kept only the -webkit- line and
+# Chrome (which reads only the unprefixed one) still blurred on phones. Source order: -webkit- first.
+*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}

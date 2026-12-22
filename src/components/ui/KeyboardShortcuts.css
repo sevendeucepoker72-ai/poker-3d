@@ -3,8 +3,8 @@
   inset: 0;
   z-index: 9000;
   background: rgba(0, 0, 0, 0.8);
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;

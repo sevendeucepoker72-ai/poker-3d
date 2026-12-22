@@ -42,6 +42,15 @@ export function useAFKTracker({ active = false, onAFK, onBack, onWarning } = {})
       return;
     }
 
+    // Platform sweep 2026-12-22 (p3d-afk-stale-timestamp-resits-on-return) —
+    // every activation starts a fresh 10 minutes. The listeners below are off
+    // while inactive (sat out / watching), so the "I'm back" tap itself never
+    // counts: without this the first tick measured idle time from the last
+    // touch BEFORE the sit-out, and a break of 10+ minutes (or any return
+    // from an AFK sit-out) fired onAFK about a second after coming back.
+    lastActivityRef.current = Date.now();
+    warningFiredRef.current = false;
+
     const resetActivity = () => {
       lastActivityRef.current = Date.now();
       warningFiredRef.current = false;
