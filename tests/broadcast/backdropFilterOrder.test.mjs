@@ -107,5 +107,8 @@ test('mobile-overrides.css: both no-blur rules write -webkit- first and keep bot
 test('the phone no-blur rule keeps both forms in the built CSS, and canonical-features locks it', () => {
   const out = minify(fs.readFileSync(path.join(ROOT, 'src/mobile-overrides.css'), 'utf8'));
   assert.ok(out.includes(`@media (max-width:767px){${PHONE_TOKEN}}`), 'mobile-overrides.css phone rule');
-  assert.ok(CANON.split(/\r?\n/).includes(PHONE_TOKEN), 'canonical-features.txt token');
+  // The lock line starts at the media query: the bare PHONE_TOKEN also matches the
+  // table skin's 'html .cinematic-table *{...}' rule (AppPrecision.css).
+  assert.ok(CANON.split(/\r?\n/).includes(`max-width:767px){${PHONE_TOKEN}`), 'canonical-features.txt token');
+  assert.ok(!CANON.split(/\r?\n/).includes(PHONE_TOKEN), 'the bare token is not the lock line');
 });

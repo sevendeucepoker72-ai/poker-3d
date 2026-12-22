@@ -1810,4 +1810,6 @@ admin-ban-mirror-status
 # 2026-12-22 platform sweep (p3d-phone-no-blur-rule-dropped) - the phone no-blur rule (mobile-overrides.css)
 # keeps BOTH forms in the built CSS. Written unprefixed-first, the minifier kept only the -webkit- line and
 # Chrome (which reads only the unprefixed one) still blurred on phones. Source order: -webkit- first.
-*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+# The token starts at the media query: the bare '*{...}' part also matches the table skin's
+# 'html .cinematic-table *{...}' rule, so it would not catch the phone rule going missing.
+max-width:767px){*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
