@@ -227,6 +227,23 @@ export function preActionKeysFor(gs) {
 }
 
 /**
+ * A queued pre-action (Fold / Check-Fold / Call Any / Check) belongs to the
+ * table, hand AND street (betting round) it was armed on (R2 K1-1 for table +
+ * hand; Sweep2 p3d-game-1 for the street). One armed on the flop whose street
+ * closed without his turn coming back (he bet, queued Call Any, the others
+ * called) used to fire on the turn: Call Any called a turn all-in he never
+ * saw. `ctx` is the stamp taken when it was armed ({ tableId, hand, phase });
+ * no stamp keeps the old behaviour (valid).
+ */
+export function preActionContext({ tableId, hand, phase } = {}) {
+  return { tableId: tableId ?? null, hand: hand ?? null, phase: phase ?? null };
+}
+export function preActionStillValid(ctx, { tableId, hand, phase } = {}) {
+  if (!ctx) return true;
+  return ctx.tableId === (tableId ?? null) && ctx.hand === (hand ?? null) && ctx.phase === (phase ?? null);
+}
+
+/**
  * One server decision point for the hero (F130 / F131): his turn in this
  * hand, on this street (betting round), at this table. Two decisions in a row
  * (the big blind checks his option and is first on the flop) give two keys

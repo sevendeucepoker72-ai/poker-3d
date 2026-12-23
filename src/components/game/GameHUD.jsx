@@ -17,6 +17,8 @@ import {
   // Sit & Go fix-all C4 — a queued Fold checks when checking is free.
   queuedFoldAction, foldIsFree, QUEUED_FOLD_CHECKED_TEXT, QUEUED_FOLD_TITLE,
   FOLD_FREE_HINT_TEXT, FOLD_FREE_ARIA_TEXT,
+  // Sweep2 p3d-game-1 — a queued pre-action belongs to its table, hand + street.
+  preActionContext, preActionStillValid,
 } from '../../utils/actionBar';
 // Gameplay audit 2026-10-21 (C2) — winner banner / showdown rows / equity per
 // variant / hand boundary rules, kept pure + probed.
@@ -1473,18 +1475,23 @@ export default function GameHUD() {
   // fire an armed Fold / Check-Fold / Call Any from table A AT TABLE B (this
   // effect runs before the table-change reset below). Stamped when armed
   // (declared first, so it runs before the firing effect in the same commit).
+  // Sweep2 p3d-game-1 — and the STREET: one armed on the flop whose street
+  // closed without his turn coming back (he bet, queued Call Any, the others
+  // called) fired on the turn and called an all-in he never saw. The stamp
+  // carries the phase and is taken for the choice now lit (a switch from one
+  // pill to another re-stamps it).
   const preActionCtxRef = useRef(null);
   const preActionTableId = gameState?.tableId != null ? String(gameState.tableId) : null;
   const preActionHand = gameState?.handNumber ?? gameState?.handId ?? null;
   useEffect(() => {
     if (!preAction) { preActionCtxRef.current = null; return; }
-    if (!preActionCtxRef.current) preActionCtxRef.current = { tableId: preActionTableId, hand: preActionHand };
+    preActionCtxRef.current = preActionContext({ tableId: preActionTableId, hand: preActionHand, phase });
   }, [preAction]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (isMyTurn && !prevIsMyTurnForPreActionRef.current && preAction) {
       const ctx = preActionCtxRef.current;
-      if (ctx && (ctx.tableId !== preActionTableId || ctx.hand !== preActionHand)) {
-        // Armed at another table (or hand): never act here — drop it.
+      if (!preActionStillValid(ctx, { tableId: preActionTableId, hand: preActionHand, phase })) {
+        // Armed at another table, hand or street: never act here — drop it.
         preActionCtxRef.current = null;
         setPreAction(null);
         prevIsMyTurnForPreActionRef.current = isMyTurn;
@@ -1549,7 +1556,7 @@ export default function GameHUD() {
       }
     }
     prevIsMyTurnForPreActionRef.current = isMyTurn;
-  }, [isMyTurn, preAction, callAmount, sendAction, playSound, preActionTableId, preActionHand, isAof, aofFreeCheck, preActionKeysSig]);
+  }, [isMyTurn, preAction, callAmount, sendAction, playSound, preActionTableId, preActionHand, phase, isAof, aofFreeCheck, preActionKeysSig]);
 
   // Close raise slider and all-in confirm when turn ends
   useEffect(() => {
@@ -2179,6 +2186,11 @@ export default function GameHUD() {
       setAutoAction(null);
       setPreAction(null);
     }
+    // Sweep2 p3d-game-1 — a queued pre-action is for ONE street: every street
+    // change drops it, so the lit pill goes out with it. (The firing effect
+    // above checks the stamped street too, for the commit where the street
+    // changes and his turn opens together — it runs before this one.)
+    setPreAction(null);
   }, [phase]);
 
   const autoFoldedRef = useRef(false);
