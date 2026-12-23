@@ -4,6 +4,7 @@ import { getSocket } from '../../services/socketService';
 import { reportPlayRefusal, notePlayAttempt } from '../../services/playRefusal';
 import { reportChatRefusal } from '../../services/chatRefusal';
 import { useGameStore } from '../../store/gameStore';
+import { scheduledTimeIso } from '../../utils/clubSchedule';
 import './ClubsPanel.css';
 
 // 2026-10-07 — gated play emits record how to replay themselves, so a
@@ -601,6 +602,14 @@ export default function ClubsPanel({ onClose, onJoinTable = null }) {
     const onReferralJoined = (data) => {
       setLoading(false);
       if (data.success) {
+        // Platform sweep 2 (x-ps-rest-6) — a club that requires approval answers a referral
+        // join with status 'pending' (no bonus until it is approved): the same line the
+        // club-code join shows, not a silent "joined".
+        if (data.status === 'pending') {
+          setError('Join request sent! Waiting for approval.');
+        } else {
+          setError('');
+        }
         setReferralJoinCode('');
         socket.emit('getMyClubs');
       }
@@ -1013,7 +1022,9 @@ export default function ClubsPanel({ onClose, onJoinTable = null }) {
         minBuyIn: schedTableMinBuy,
         maxBuyIn: schedTableMaxBuy,
       },
-      scheduledTime: schedTableTime,
+      // Platform sweep 2 (x-ps-rest-1) — the full ISO instant in the browser's own zone (the
+      // form's value has no zone; the server reads a zone-less time as Denver time).
+      scheduledTime: scheduledTimeIso(schedTableTime),
       recurring: schedTableRecurring,
       recurrencePattern: schedTableRecurring ? schedTableRecurrence : undefined,
     });
