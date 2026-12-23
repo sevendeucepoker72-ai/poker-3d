@@ -2011,6 +2011,10 @@ function App() {
     // Emote events
     socket.on('emote', (data) => {
       const store = useTableStore.getState();
+      // Sweep2 p3d-game-gap-1 — multi-table: every joined table's room sends
+      // its emotes here; one naming another table than the one on screen is
+      // never drawn over it (a frame with no tableId, an older server: as before).
+      if (isOtherTableReply(data, store.gameState?.tableId)) return;
       const timestamp = Date.now();
       store.addEmote({ ...data, timestamp });
       // Auto-remove after 2.5 seconds using the same timestamp
@@ -2027,6 +2031,8 @@ function App() {
     // machinery as 'emote' above (EMOTE_MAP already contains the reaction ids).
     socket.on('tableReaction', (data) => {
       const store = useTableStore.getState();
+      // Sweep2 p3d-game-gap-1 — the same table-on-screen rule as 'emote'.
+      if (isOtherTableReply(data, store.gameState?.tableId)) return;
       const timestamp = Date.now();
       store.addEmote({ seatIndex: data.seatIndex, emoteId: data.reactionId, playerName: data.playerName, isReaction: true, timestamp });
       const t = setTimeout(() => {

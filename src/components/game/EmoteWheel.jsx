@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { getSocket } from '../../services/socketService';
 import { useProgressStore } from '../../store/progressStore';
+import { useTableStore } from '../../store/tableStore';
+import { tableScope } from '../../utils/tableFlows';
 import { EMOTES, REACTIONS, SHOP_EMOTES, VIP_EMOTES, FREE_IDS, usableEmoteIds } from './emoteCatalog';
 import './EmoteWheel.css';
 
@@ -23,7 +25,11 @@ export default function EmoteWheel({ disabled }) {
     const event = entry.kind === 'reaction' ? 'tableReaction' : 'emote';
     const payloadKey = entry.kind === 'reaction' ? 'reactionId' : 'emoteId';
     if (socket) {
-      socket.emit(event, { [payloadKey]: entry.id });
+      // Sweep2 p3d-game-gap-1 — the table ON SCREEN (multi-table), like chat
+      // and every other table action: the server sent it to the main seat's
+      // table. No key in single-table mode (tableScope); an older server
+      // ignores it (main seat, as before).
+      socket.emit(event, { [payloadKey]: entry.id, tableId: tableScope(useTableStore.getState().currentTableId) });
     }
     setOpen(false);
     setCooldown(true);
