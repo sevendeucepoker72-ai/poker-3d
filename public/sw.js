@@ -253,6 +253,12 @@ self.addEventListener('push', (e) => {
         url: a.url ? sanitizeUrl(a.url) : undefined,
       }))
     : undefined;
+  // Platform sweep 2 (2026-12-23, x-web-player-other-2; mirrors the player web
+  // SW): Chromium refuses a silent notification that carries a vibrate pattern
+  // (TypeError "Silent notifications must not specify vibration patterns"), so
+  // a silent push was never shown on Android / desktop Chrome / Edge. A silent
+  // one gets no vibrate key at all.
+  const isSilent = !!data.silent;
   // Use `title` (already sliced above) instead of redeclaring it
   const options = {
     body,
@@ -263,8 +269,8 @@ self.addEventListener('push', (e) => {
     requireInteraction: data.requireInteraction !== undefined
       ? !!data.requireInteraction
       : data.priority === 'urgent',
-    silent: !!data.silent,
-    vibrate: data.vibrate || [200, 100, 200],
+    silent: isSilent,
+    ...(isSilent ? {} : { vibrate: data.vibrate || [200, 100, 200] }),
     image: data.image || data.imageUrl || undefined,
     actions: safeActions,
     data: {
