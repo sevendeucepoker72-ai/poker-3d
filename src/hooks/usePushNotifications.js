@@ -6,6 +6,7 @@
  */
 
 import { getHttpBearer, isTicketTabWithoutOwnBearer, oidcSubject } from '../services/tokenStorage';
+import { masterIdForMe } from '../utils/meRefresh';
 
 /**
  * 2026-10-11 (.online R2 — APPUI-27). The master API's push endpoints know
@@ -16,10 +17,14 @@ import { getHttpBearer, isTicketTabWithoutOwnBearer, oidcSubject } from '../serv
  * uses the bearer's subject, and unsubscribe names this browser's endpoint +
  * origin so it never removes the player app's subscription on other devices.
  */
-function masterUserIdForPush() {
+// Sweep2 p3d-app-2 (2026-12-22) — master ids are uuids: the old digits-only
+// test (`/^\d+$/`, the same bug ON-14 fixed in refreshUserRolesFromMe) made
+// this null for every signed-in player, so the status always read "off"
+// (Settings could never turn push off) and every resume re-subscribed,
+// forcing push_enabled back on. The shared uuid check (utils/meRefresh).
+export function masterUserIdForPush() {
   try {
-    const sub = oidcSubject(getHttpBearer());
-    return sub && /^\d+$/.test(sub) ? sub : null;
+    return masterIdForMe(oidcSubject(getHttpBearer()));
   } catch {
     return null;
   }
