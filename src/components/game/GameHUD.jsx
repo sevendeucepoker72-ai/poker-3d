@@ -4308,7 +4308,11 @@ export default function GameHUD() {
                       if (!ok) return;
                     }
                     setShowOptions(false);
-                    leaveTable();
+                    // Sweep2 p3d-game-2 — a WATCHER stops spectating, like Back
+                    // to Lobby (R2 TABLEUI-15): 'leaveTable' is a no-op on the
+                    // server for him, so the table kept streaming into the store.
+                    if (isSpectating || gameState?.isSpectator === true) stopSpectating();
+                    else leaveTable();
                     setScreen('customizer');
                   }}
                 >
