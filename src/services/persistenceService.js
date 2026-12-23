@@ -63,6 +63,24 @@ export const CLIENT_KEYS = [
 
 let _lastSyncHash = '';
 let _syncTimer = null;
+// Sweep2 p3d-app-3 (2026-12-22) — the account's saved clientData arrives one
+// round trip AFTER hydration (playerProgress carries none; App asks
+// loadProgress then). A sync in that window (the 30 s tick, or the phone
+// backgrounding the app) sent this fresh tab's EMPTY blob, and the server's
+// top-level `stats || $N` merge replaced the account's notes / career /
+// settings with it. Nothing syncs until the server has answered with the
+// account's blob (any answer, with or without one: markClientDataRestoreSettled).
+let _clientDataRestoreSettled = false;
+
+/** The server answered with the account's saved clientData (or that it has none): syncing may start. */
+export function markClientDataRestoreSettled() {
+  _clientDataRestoreSettled = true;
+}
+
+/** True once markClientDataRestoreSettled ran for this sign-in. */
+export function clientDataRestoreSettled() {
+  return _clientDataRestoreSettled;
+}
 
 /** Collect all client-only keys from sessionStorage into one object. */
 function collectClientData() {
@@ -96,6 +114,8 @@ function restoreClientData(blob) {
 export function restoreClientDataFromServer(blob) {
   if (!blob || typeof blob !== 'object') return;
   restoreClientData(blob);
+  // Sweep2 p3d-app-3 — the account's blob is in: syncing may start.
+  markClientDataRestoreSettled();
   try { applySettingsToDocument(loadSettings()); } catch { /* ignore */ }
   try { window.dispatchEvent(new Event(SETTINGS_EVENT)); } catch { /* ignore */ }
   try { window.dispatchEvent(new Event('poker:client-data-restored')); } catch { /* ignore */ }
@@ -110,6 +130,8 @@ export function initPersistence(serverProgress) {
   // Restore client-only data from the server's stats blob
   if (serverProgress.stats?.clientData) {
     restoreClientData(serverProgress.stats.clientData);
+    // Sweep2 p3d-app-3 — (a server that sends it here) the blob is in.
+    if (typeof serverProgress.stats.clientData === 'object') markClientDataRestoreSettled();
   }
 
   // Push server progress into the store (chips, xp, level, achievements)
@@ -142,6 +164,9 @@ function _doSync() {
   // persist default client state (chips=5000, level=1, stars=0) into
   // the server's stats blob before the real values arrive.
   if (progress.hydrated !== true) return;
+  // Sweep2 p3d-app-3 — nor before the account's saved clientData came back
+  // (a fresh tab's empty blob would replace it on the server).
+  if (!_clientDataRestoreSettled) return;
 
   const clientData = collectClientData();
   const hash = JSON.stringify(clientData);
@@ -164,6 +189,8 @@ function _doSync() {
  */
 export function resetSyncState() {
   _lastSyncHash = '';
+  // Sweep2 p3d-app-3 — the next sign-in waits for ITS account's blob again.
+  _clientDataRestoreSettled = false;
   if (_syncTimer) {
     clearTimeout(_syncTimer);
     _syncTimer = null;

@@ -190,7 +190,7 @@ import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import { profileReturnPath } from './utils/profileTarget';
 import { profileNamePatch } from './utils/staffRename';
 import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
-import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences } from './services/persistenceService';
+import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences, markClientDataRestoreSettled, clientDataRestoreSettled } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
 import LoadingScreen from './components/ui/LoadingScreen';
 import LoginScreen from './components/ui/LoginScreen';
@@ -1454,6 +1454,11 @@ function App() {
         socket.emit('loadProgress', {});
         // R2 (C7) — the server's price list (an older server does not answer).
         socket.emit('getShopCatalog');
+      } else if (!clientDataRestoreSettled()) {
+        // Sweep2 p3d-app-3 — client-data sync waits for the account's blob
+        // (persistenceService). Its answer never came on this socket (lost to
+        // a reconnect, or another sign-in on it since): ask again.
+        socket.emit('loadProgress', {});
       }
     });
 
@@ -1465,6 +1470,9 @@ function App() {
         const blob = stats && typeof stats === 'object' ? stats.clientData : null;
         if (blob && typeof blob === 'object') restoreClientDataFromServer(blob);
       } catch { /* best-effort */ }
+      // Sweep2 p3d-app-3 — ANY answer (a blob, none, or a failure) lets the
+      // client-data sync start: never blocked for good.
+      markClientDataRestoreSettled();
     };
     socket.on('progressLoaded', onProgressLoaded);
     const onShopCatalog = (payload) => {
@@ -1480,6 +1488,9 @@ function App() {
       if (payload?.clientData && typeof payload.clientData === 'object') {
         try { restoreClientDataFromServer(payload.clientData); } catch { /* best-effort */ }
       }
+      // Sweep2 p3d-app-3 — a server that sends the account's clientData here
+      // (null = it has none) has answered too; an older one (no key) has not.
+      if (payload && typeof payload === 'object' && 'clientData' in payload) markClientDataRestoreSettled();
       if (payload?.preferences && typeof payload.preferences === 'object') {
         try { applyServerPreferences(payload.preferences); } catch { /* best-effort */ }
       }
