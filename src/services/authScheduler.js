@@ -65,6 +65,18 @@ function _readRefreshToken() {
     return getOAuthItem('poker_oauth_refresh') || null;
   } catch { return null; }
 }
+// Sweep2 p3d-app-1 — the account this tab's store is signed in as, handed to
+// refreshAccessToken: a sibling tab's rotation of the SAME account's stored
+// refresh token then replaces the store's consumed copy (never another
+// account's stored sign-in).
+function _refreshOpts() {
+  try {
+    const st = useGameStore.getState();
+    return { masterUserId: oidcSubject(st.oauthIdToken) || oidcSubject(st.oauthAccessToken) || null };
+  } catch {
+    return {};
+  }
+}
 
 // F5 (2026-10-10) — a "Play Online" TICKET tab is account A's game session
 // and holds no OIDC sign-in of its own; on a shared browser the device's
@@ -308,7 +320,7 @@ async function _doRefresh() {
   if (!refreshToken) return;
   _refreshing = true;
   try {
-    const tokens = await refreshAccessToken(refreshToken);
+    const tokens = await refreshAccessToken(refreshToken, _refreshOpts());
     // (Q5) If the tab became a ticket tab of another account meanwhile, the
     // store write below is refused by _storeMayHold; the rotated tokens still
     // go to the browser (they are that account's sign-in), and the next fire
@@ -424,7 +436,14 @@ export async function refreshNow() {
   if (_deepLinkHold()) return null;
   const refreshToken = _readRefreshToken();
   if (!refreshToken) return null;
-  return await refreshAccessToken(refreshToken);
+  // Sweep2 p3d-app-1 — APPLY the answer, like refreshNowAndApply: the rotated
+  // refresh token used to be dropped here, so the store kept the consumed one
+  // and the next scheduled refresh re-presented it (invalid_grant -> signed
+  // out). Errors still go to the caller unchanged.
+  const tokens = await refreshAccessToken(refreshToken, _refreshOpts());
+  _applyRefreshedTokens(tokens, refreshToken);
+  if (_started) _scheduleNext();
+  return tokens;
 }
 
 /** True when this tab holds an OIDC refresh token (a signed-in account session). */
@@ -451,7 +470,7 @@ export async function refreshNowAndApply() {
   const refreshToken = _readRefreshToken();
   if (!refreshToken) return null;
   try {
-    const tokens = await refreshAccessToken(refreshToken);
+    const tokens = await refreshAccessToken(refreshToken, _refreshOpts());
     _applyRefreshedTokens(tokens, refreshToken);
     if (_started) _scheduleNext();
     return tokens;

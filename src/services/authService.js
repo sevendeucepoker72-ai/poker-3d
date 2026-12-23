@@ -3,6 +3,7 @@
 import { logAuthEvent } from './authEvents';
 import {
   setOAuthItem, getOAuthItem, setAuthToken, isTabScopedSignIn, setOAuthAccessItem, setTokenExpiryItem,
+  getStoredOidcAccount,
 } from './tokenStorage';
 
 const AUTH_SERVER = import.meta.env.VITE_AUTH_SERVER_URL || 'https://auth.americanpubpoker.online';
@@ -527,7 +528,37 @@ function _readPeerRefreshedTokens() {
   return null;
 }
 
-export async function refreshAccessToken(refreshToken) {
+// Sweep2 p3d-app-1 (2026-12-22) — the master user id the refresh token handed
+// to refreshAccessToken belongs to: the caller's (opts.masterUserId: the
+// scheduler passes its store's sign-in), else — when the handed token IS the
+// browser's stored one (the boot) — the stored sign-in's. null = unknown.
+function _refreshAccountOf(refreshToken, opts) {
+  try {
+    const given = opts && opts.masterUserId != null ? String(opts.masterUserId).trim() : '';
+    if (given) return given;
+    if (refreshToken && getOAuthItem('poker_oauth_refresh') === refreshToken) {
+      return getStoredOidcAccount().masterUserId || null;
+    }
+  } catch { /* unknown */ }
+  return null;
+}
+
+// Sweep2 p3d-app-1 — the browser's stored refresh token, when it must stand in
+// for the one this tab was handed: it differs (a sibling .online tab rotated
+// the shared token: its boot, scheduler or reconnect refresh) AND the stored
+// sign-in is provably the same account. Re-presenting the consumed one past
+// the auth-server's 10 s rotation grace is a plain invalid_grant, which signed
+// out every tab. Another account's stored sign-in (a shared browser) is never
+// taken: then the handed token is used, as before. null = use the handed one.
+function _siblingRotatedRefresh(refreshToken, account) {
+  if (!account) return null;
+  const storedRt = getOAuthItem('poker_oauth_refresh');
+  if (!storedRt || storedRt === refreshToken) return null;
+  if (getStoredOidcAccount().masterUserId !== account) return null;
+  return storedRt;
+}
+
+export async function refreshAccessToken(refreshToken, opts = {}) {
   // In-tab dedup first — cheapest possible path.
   if (_inflightRefresh) return _inflightRefresh;
 
@@ -551,7 +582,10 @@ export async function refreshAccessToken(refreshToken) {
   // written to this tab's sessionStorage only. The in-tab singleton above
   // still dedupes this tab's own callers.
   const tabScoped = isTabScopedSignIn();
-  const runFlow = () => (tabScoped ? _refreshTabScopedFlow(refreshToken) : _refreshAccessTokenFlow(refreshToken));
+  // Sweep2 p3d-app-1 — the account `refreshToken` signs in (see
+  // _siblingRotatedRefresh), read NOW, before any lock wait.
+  const account = tabScoped ? null : _refreshAccountOf(refreshToken, opts);
+  const runFlow = () => (tabScoped ? _refreshTabScopedFlow(refreshToken) : _refreshAccessTokenFlow(refreshToken, account));
   _inflightRefresh = (!tabScoped && typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request)
     ? navigator.locks.request('oauth_token_refresh', runFlow)
     : runFlow();
@@ -565,28 +599,35 @@ export async function refreshAccessToken(refreshToken) {
 // The actual refresh flow: cross-tab dedup → lock acquisition (with
 // read-back) → heartbeat → network call → persist + release. Only ever
 // invoked through refreshAccessToken's in-tab singleton above.
-async function _refreshAccessTokenFlow(refreshToken) {
+async function _refreshAccessTokenFlow(refreshToken, account = null) {
   // 2026-07-07 — inside the Web Locks mutex a sibling tab may have JUST rotated
   // the token and released the lock. If a still-fresh access token is present
   // and the stored refresh token has moved past the one we were handed, reuse
   // it rather than re-presenting our now-consumed refresh_token (invalid_grant,
   // which reuse-detection could escalate to a full grant-family revocation).
+  // Sweep2 p3d-app-1 — this read player-web's key names ('oauth_access_token',
+  // 'oauth_refresh_token', ...), which .online never writes: it never ran. It
+  // reads the .online keys now, and only for the same account (above).
   try {
-    const freshAt = localStorage.getItem('oauth_access_token');
-    const expRaw = localStorage.getItem('oauth_expires_at');
-    const remainingMs = expRaw ? (parseInt(expRaw, 10) - Date.now()) : 0;
-    const storedRt = localStorage.getItem('oauth_refresh_token');
-    if (freshAt && remainingMs > 60000 && storedRt && storedRt !== refreshToken) {
-      return {
-        access_token: freshAt,
-        refresh_token: storedRt,
-        id_token: localStorage.getItem('oauth_id_token') || undefined,
-        expires_in: Math.max(0, Math.floor(remainingMs / 1000)),
-      };
+    const storedRt = _siblingRotatedRefresh(refreshToken, account);
+    if (storedRt) {
+      const freshAt = getOAuthItem('poker_oauth_access');
+      const expRaw = getOAuthItem('poker_token_expiry');
+      const remainingMs = expRaw ? (parseInt(expRaw, 10) - Date.now()) : 0;
+      if (freshAt && remainingMs > 60000) {
+        // (the primary bearer too, as _readPeerRefreshedTokens does)
+        setAuthToken(freshAt);
+        return {
+          access_token: freshAt,
+          refresh_token: storedRt,
+          id_token: getOAuthItem('poker_oauth_id_token') || undefined,
+          expires_in: Math.max(0, Math.floor(remainingMs / 1000)),
+        };
+      }
+      // AT not fresh, but a sibling rotated the RT — refresh with the CURRENT
+      // stored token, never the stale one we were handed.
+      refreshToken = storedRt;
     }
-    // AT not fresh, but a sibling rotated the RT — refresh with the CURRENT
-    // stored token, never the stale one we were handed.
-    if (storedRt && storedRt !== refreshToken) refreshToken = storedRt;
   } catch {}
 
   // Cross-tab dedup: if another .online tab is already refreshing, wait for
