@@ -101,11 +101,24 @@ test('a server that sends stats.clientData with the progress settles it at initP
   assert.equal(PS.clientDataRestoreSettled(), false);
 });
 
-test('static: App settles on every progressLoaded answer, on durableState carrying clientData, and asks again', () => {
+test('a null blob (the server read failed, or the account has none) does not settle it', () => {
+  PS.restoreClientDataFromServer(null);
+  assert.equal(PS.clientDataRestoreSettled(), false);
+  PS.syncToServerNow();
+  assert.equal(saves().length, 0, 'a fresh tab never sends its empty blob on a null');
+});
+
+test('static: App settles on every progressLoaded answer, on a durableState blob only, and asks again', () => {
   const app = fs.readFileSync(new URL('App.jsx', SRC_DIR), 'utf8');
   const onLoaded = app.slice(app.indexOf('const onProgressLoaded = (result) => {'), app.indexOf("socket.on('progressLoaded', onProgressLoaded);"));
   assert.ok(/\} catch \{ \/\* best-effort \*\/ \}[\s\S]*markClientDataRestoreSettled\(\);\s*\};\s*$/.test(onLoaded), 'outside the try: any answer');
-  assert.ok(app.includes("if (payload && typeof payload === 'object' && 'clientData' in payload) markClientDataRestoreSettled();"));
+  // durableState sends clientData: null on a failed DB read too, so only a
+  // real blob (restoreClientDataFromServer, which marks it) may open the gate.
+  const onDurable = app.slice(app.indexOf("socket.on('durableState', (payload) => {"), app.indexOf('// Also hydrate the avatar store'));
+  assert.ok(onDurable.length > 0);
+  assert.ok(/if \(payload\?\.clientData && typeof payload\.clientData === 'object'\) \{\s*try \{ restoreClientDataFromServer\(payload\.clientData\); \}/.test(onDurable));
+  assert.ok(!onDurable.includes('markClientDataRestoreSettled('), 'no direct settle on a null clientData');
+  assert.ok(!onDurable.includes("'clientData' in payload"));
   assert.ok(/\} else if \(!clientDataRestoreSettled\(\)\) \{[\s\S]{0,400}?socket\.emit\('loadProgress', \{\}\);/.test(app));
   const ps = fs.readFileSync(new URL('services/persistenceService.js', SRC_DIR), 'utf8');
   const doSync = ps.slice(ps.indexOf('function _doSync() {'), ps.indexOf('export function resetSyncState()'));

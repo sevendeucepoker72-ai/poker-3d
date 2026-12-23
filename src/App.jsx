@@ -1488,9 +1488,12 @@ function App() {
       if (payload?.clientData && typeof payload.clientData === 'object') {
         try { restoreClientDataFromServer(payload.clientData); } catch { /* best-effort */ }
       }
-      // Sweep2 p3d-app-3 — a server that sends the account's clientData here
-      // (null = it has none) has answered too; an older one (no key) has not.
-      if (payload && typeof payload === 'object' && 'clientData' in payload) markClientDataRestoreSettled();
+      // Sweep2 p3d-app-3 — only a blob settles the client-data sync here
+      // (restoreClientDataFromServer above marks it). A null clientData does
+      // NOT: the server sends null both when the account has none AND when
+      // its DB read failed, and this answer often beats loadProgress's. "Has
+      // none" is left to the progressLoaded answer (a DB error there sends
+      // nothing, so the next playerProgress asks again).
       if (payload?.preferences && typeof payload.preferences === 'object') {
         try { applyServerPreferences(payload.preferences); } catch { /* best-effort */ }
       }
