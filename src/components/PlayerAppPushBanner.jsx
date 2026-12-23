@@ -99,23 +99,15 @@ export default function PlayerAppPushBanner() {
         href={target}
         target="_blank"
         rel="noopener noreferrer"
-        onClick={(e) => {
-          // 2026-05-04 audit P1 #21 fix — only dismiss if the new tab
-          // actually opened. window.open returns null when blocked by a
-          // popup blocker; in that case keep the banner visible so the
-          // user can try again or copy the URL.
-          try {
-            const opened = window.open(target, '_blank', 'noopener,noreferrer');
-            if (opened) {
-              e.preventDefault();
-              dismiss();
-            }
-            // If opened === null, let the default <a> behavior run as a
-            // fallback (some browsers will still open the tab from the
-            // gesture-attached anchor click).
-          } catch (_) {
-            // Trust the anchor as fallback; don't dismiss.
-          }
+        onClick={() => {
+          // Sweep2 p3d-app-4 (2026-12-22) — the anchor's own target=_blank
+          // opens the tab (a user-gesture link click is not pop-up blocked).
+          // The old extra window.open(..., 'noopener,noreferrer') ALWAYS
+          // returns null (the noopener feature), so the banner never
+          // dismissed and the anchor then opened a second tab. Dismiss once
+          // the click has run — deferred, so the link's navigation is never
+          // cut short by the banner unmounting inside its own click.
+          setTimeout(dismiss, 0);
         }}
         style={{
           padding: '6px 14px',
