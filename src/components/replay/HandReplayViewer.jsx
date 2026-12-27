@@ -4,7 +4,7 @@ import { getReportConfig } from '../../services/reportPlayerService';
 import { replaySubjects, reportContextOf, replayReportWindowOpen } from '../../utils/reportPlayer';
 import { replayShareParam } from '../../utils/replayPayload';
 import { focusIntoDialog, restoreFocusTo, trapTabKey } from '../../utils/dialogFocus';
-import { keyAction, openView, positionOf, soloEntry, swipeOf, titleOf, turnStart, turnStep } from '../../utils/lastHands';
+import { keyAction, openView, positionOf, resultLine, soloEntry, swipeOf, titleOf, turnStart, turnStep, usable } from '../../utils/lastHands';
 import ReportPlayerSheet from '../ui/ReportPlayerSheet';
 import HandReplaySteps from './HandReplaySteps';
 import { HandResult, HandStory, HandStrip } from './LastHandParts';
@@ -35,14 +35,18 @@ import './LastHands.css';
  * lastHands.test.mjs); nothing here reads a record itself.
  */
 
-/** "Your turn": the seconds left and the way back, above everything on the screen. */
-function TurnNotice({ seconds, timeoutMs, onBack, floating = false }) {
+/**
+ * "Your turn": the seconds left and the way back, above everything on the
+ * screen. A screen reader hears the words once, not a number every second.
+ */
+function TurnNotice({ seconds, timeoutMs, onBack, elsewhere = false, floating = false }) {
   const total = Math.max(1, Math.round(timeoutMs / 1000));
   const left = seconds === null ? 1 : Math.max(0, Math.min(1, seconds / total));
   return (
-    <div className={`lasth-turn${floating ? ' lasth-turn--floating' : ''}${seconds !== null && seconds <= 5 ? ' lasth-turn--low' : ''}`} role="alert">
+    <div className={`lasth-turn${floating ? ' lasth-turn--floating' : ''}${elsewhere ? ' lasth-turn--else' : ''}${seconds !== null && seconds <= 5 ? ' lasth-turn--low' : ''}`}>
       <span className="lasth-turn__text">
-        Your turn{seconds !== null && <b className="lasth-turn__secs">{seconds}</b>}
+        <span role="alert">{elsewhere ? 'Your turn at another table' : 'Your turn'}</span>
+        {seconds !== null && <b className="lasth-turn__secs" aria-hidden="true">{seconds}</b>}
       </span>
       <button type="button" className="lasth-turn__back" onClick={onBack}>Back to the table</button>
       <span className="lasth-turn__bar" aria-hidden="true"><span style={{ width: `${left * 100}%` }} /></span>
@@ -293,24 +297,39 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
     if (dir) go(dir === 'older' ? older : newer);
   };
 
-  if (!entry || !entry.rec || !Array.isArray(entry.rec.players)) return null;
+  // a stored hand with nothing in it: say so (it used to draw nothing while the
+  // screen was "open" and held every key)
+  if (!entry || !usable(entry.rec)) {
+    return createPortal(
+      <div className="lasth-root" ref={screenRef}>
+        <div className="lasth" role="dialog" aria-modal="true" aria-label="Last hand">
+          <div className="lasth-panel lasth-panel--none">
+            <p className="lasth-none">This hand was not saved, so there is nothing to show.</p>
+            <button type="button" className="lasth-play" onClick={onClose}>Close</button>
+          </div>
+        </div>
+      </div>, document.body);
+  }
 
-  const notice = myTurn ? <TurnNotice seconds={turn.seconds} timeoutMs={turn.timeoutMs} onBack={onClose} /> : null;
+  const notice = myTurn ? <TurnNotice seconds={turn.seconds} timeoutMs={turn.timeoutMs} elsewhere={turn.elsewhere} onBack={onClose} /> : null;
   const position = positionOf(entry);
   const hasList = items.length > 1;
 
+  // On <body>, not inside the table: there the table tabs of a second table and
+  // the app banner were drawn over the title and the Close button.
   if (replaying) {
-    return (
+    return createPortal(
       <div className="lasth-root" ref={screenRef}>
         <HandReplaySteps key={entry.key} history={entry.rec} onClose={() => setReplaying(false)} hideStrength={hideStrength} keysRef={stepKeys} notice={notice} />
-      </div>
-    );
+      </div>, document.body);
   }
 
-  return (
+  return createPortal(
     <div className="lasth-root" ref={screenRef}>
       <div className="lasth" role="dialog" aria-modal="true" aria-label={titleOf(entry)} data-feature="last-hands-v2">
         <div className={`lasth-panel${notice ? ' lasth-panel--turn' : ''}`}>
+          {/* what a screen reader says when another hand is picked */}
+          <span className="lasth-sr" aria-live="polite">{`${titleOf(entry)}. ${resultLine(entry).headline}`}</span>
           <header className="lasth-top">
             <h2 className="lasth-title">
               {titleOf(entry)}
@@ -333,7 +352,6 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
         </div>
       </div>
       {/* a report is being written when his turn starts: said above the sheet, nothing he typed is lost */}
-      {sheetOpen && myTurn && createPortal(<TurnNotice seconds={turn.seconds} timeoutMs={turn.timeoutMs} onBack={onClose} floating />, document.body)}
-    </div>
-  );
+      {sheetOpen && myTurn && createPortal(<TurnNotice seconds={turn.seconds} timeoutMs={turn.timeoutMs} elsewhere={turn.elsewhere} onBack={onClose} floating />, document.body)}
+    </div>, document.body);
 }

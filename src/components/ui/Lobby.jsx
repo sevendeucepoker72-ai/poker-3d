@@ -68,6 +68,7 @@ import { useTournamentRegistrationStore } from '../../store/tournamentRegistrati
 // tournament-seat store field `bannerBottom`; TournamentSeatNotice.jsx).
 import { useTournamentSeatStore } from '../../store/tournamentSeatStore';
 import { PlayerAvatar } from '../../hooks/useAvatar';
+import { useBackButtonClose } from '../../hooks/useBackButtonClose';
 import { ownMasterAvatarRef } from '../../utils/avatarService';
 // 2026-11-26 (ON-4) — incoming friend requests + the "Manage Friends" badge.
 import {
@@ -1261,6 +1262,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
   const [showAdminDashboard, setShowAdminDashboard] = useState(false);
   const [showExportData, setShowExportData] = useState(false);
   const [replayHand, setReplayHand] = useState(null);
+  useBackButtonClose(!!replayHand, () => setReplayHand(null)); // Back closes the hand, not the app
   const [showAdvancedAnalytics, setShowAdvancedAnalytics] = useState(false);
   const [showStakingMarketplace, setShowStakingMarketplace] = useState(false);
   // R2 (APPUI-42) — the Live Bracket shows ONE tournament: the one whose card
@@ -1841,17 +1843,19 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
                 const label = r.won ? (r.handName || 'Won') : r.folded ? 'Folded' : (r.handName || 'Lost');
                 // Gameplay audit G165 — an insured hand reads its real result
                 // (pot +/- the settlement), not the gross pot it was paid.
-                const insured = typeof r.insuranceDelta === 'number' && r.insuranceDelta !== 0 && typeof r.net === 'number';
-                const amount = insured ? `${r.net > 0 ? '+' : ''}${r.net.toLocaleString()}`
-                  : r.won ? `+${r.chipsWon.toLocaleString()}` : (typeof r.net === 'number' && r.net < 0 ? r.net.toLocaleString() : '—');
+                // 2026-12-27 — every hand reads what it did to his stack, the same
+                // number the hand's own screen opens with (it said the whole pot:
+                // "+16,050" here, "You won 8,300" after the tap).
+                const net = typeof r.net === 'number' ? r.net : (r.won ? r.chipsWon : 0);
+                const amount = net ? `${net > 0 ? '+' : ''}${net.toLocaleString()}` : '—';
                 return (
-                  <div key={`${rec.handNumber}-${i}`} className={`recent-hand-item ${r.won ? 'rhi--win' : 'rhi--loss'}`} onClick={() => setReplayHand(rec)} role="button" tabIndex={0}>
+                  <div key={`${rec.handNumber}-${i}`} className={`recent-hand-item ${r.won ? 'rhi--win' : 'rhi--loss'}`} onClick={() => setReplayHand(rec)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setReplayHand(rec); } }} role="button" tabIndex={0}>
                     <span className="rhi-icon">{r.won ? '🏆' : r.folded ? '🃏' : '📉'}</span>
                     <div className="rhi-info">
                       <span className="rhi-hand">{label}</span>
                       <span className="rhi-table">{rec.tableName || `Hand #${rec.handNumber ?? '—'}`}</span>
                     </div>
-                    <span className="rhi-amount" style={{ color: (insured ? r.net > 0 : r.won) ? '#4ADE80' : '#93C5FD' }}>{amount}</span>
+                    <span className="rhi-amount" style={{ color: net > 0 ? '#4ADE80' : '#93C5FD' }}>{amount}</span>
                   </div>
                 );
               })}

@@ -447,6 +447,7 @@ export default function GameHUD() {
     setReplayRecord(lastHandToOpen.rec);
     setShowReplay(true);
   };
+  const closeReplay = useCallback(() => { setShowReplay(false); setReplayRecord(null); }, []);
 
   // Auto-action state (pre-select before your turn)
   const [autoAction, setAutoAction] = useState(null); // 'fold' | 'check' | 'call' | 'callAny' | null
@@ -3603,7 +3604,15 @@ export default function GameHUD() {
   // tableBack): it used to switch screens only, leaving the seat dealt in.
   const backToLobbyRef = useRef(handleBackToLobby);
   useEffect(() => { backToLobbyRef.current = handleBackToLobby; }, [handleBackToLobby]);
-  useEffect(() => setTableBackHandler(() => backToLobbyRef.current()), []);
+  // 2026-12-27 — with the Last Hand screen open, Back closes that screen (it
+  // asked "leave the tournament?" underneath it).
+  const closeReplayRef = useRef(null);
+  useEffect(() => { closeReplayRef.current = showReplay ? closeReplay : null; }, [showReplay, closeReplay]);
+  useEffect(() => setTableBackHandler(() => {
+    if (!closeReplayRef.current) return backToLobbyRef.current();
+    closeReplayRef.current();
+    return 'stayed';
+  }), []);
 
   // S2 — the player confirmed leaving his LIVE tournament seat: the lobby
   // remembers it ("Return to tournament"), then the socket leaves the table
@@ -6014,12 +6023,12 @@ export default function GameHUD() {
 
       {/* Replay viewer overlay — wrapped so a chunk-load failure doesn't
           blank the whole HUD. OverlayBoundary falls back to a small toast. */}
-      <OverlayBoundary name="Hand Replay" onClose={() => { setShowReplay(false); setReplayRecord(null); }}>
+      <OverlayBoundary name="Hand Replay" onClose={closeReplay}>
         <Suspense fallback={null}>
           {/* 2026-10-23 review fix-up: while a qualifier table is open the
               replay shows a revealed hand's name only, no strength percent. */}
           {showReplay && replayRecord && (
-            <HandReplayViewer history={replayRecord} onClose={() => { setShowReplay(false); setReplayRecord(null); }} hideStrength={helpToolsOff || qualifierTableOpen} reportable />
+            <HandReplayViewer history={replayRecord} onClose={closeReplay} hideStrength={helpToolsOff || qualifierTableOpen} reportable />
           )}
         </Suspense>
       </OverlayBoundary>

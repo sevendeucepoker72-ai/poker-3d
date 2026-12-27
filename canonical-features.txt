@@ -1818,5 +1818,6 @@ max-width:767px){*{-webkit-backdrop-filter:none!important;backdrop-filter:none!i
 # "Play it back" for the old step replay; closes itself when his turn starts. data-feature of its sheet; the
 # button beside the chat bubble on touch screens; the bar that counts down his turn over the open screen.
 last-hands-v2
+Your turn at another table
 last-hand-btn
 Back to the table

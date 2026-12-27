@@ -227,7 +227,7 @@ import MultiTableTabs from './components/game/MultiTableTabs';
 // per-hand state keys are cleared when a delta starts a new hand.
 import TableErrorBoundary from './components/game/TableErrorBoundary';
 import TableReconnectBanner from './components/game/TableReconnectBanner';
-import { clearStalePerHandKeys, sanitizeShownCards, viewerHoleCardsOf } from './utils/tablePayload';
+import { clearStalePerHandKeys, sanitizeHandHistory, sanitizeShownCards, viewerHoleCardsOf } from './utils/tablePayload';
 import { recordVariantFromTable } from './utils/handLog';
 // R3 (contract I1) — a friend's table invite keeps how to enter that table.
 import { tableInviteFields } from './utils/tableInvite';
@@ -1512,7 +1512,7 @@ function App() {
       // addHandHistory's cap). Filter malformed records (no players
       // array) so old pre-migration rows don't crash the replay viewer.
       const hh = Array.isArray(payload?.handHistory) ? payload.handHistory : [];
-      const usable = hh.filter((h) => h && Array.isArray(h.players) && h.players.length > 0);
+      const usable = hh.map(sanitizeHandHistory).filter((h) => h && Array.isArray(h.players) && h.players.length > 0);
       if (usable.length > 0) {
         const oldestFirst = usable.slice().reverse().slice(-20);
         useTableStore.setState({ handHistories: oldestFirst });
@@ -1934,7 +1934,8 @@ function App() {
     // Hand history from server — kept in memory only (server is source of
     // truth; it broadcasts durableState on reconnect so we rehydrate). No
     // sessionStorage mirror per the "no sessionStorage" policy.
-    socket.on('handHistory', (history) => {
+    socket.on('handHistory', (raw) => {
+      const history = sanitizeHandHistory(raw); // (the lobby log below takes the same clean record)
       useTableStore.getState().addHandHistory(history);
       // R2 (APPUI-15) — the lobby's own log: the record does not say which
       // seat was his, so stamp the seat he holds at that table now (the

@@ -11,7 +11,13 @@
  *   1. `yourSeat` — stamped by this client when the live `handHistory` event
  *      arrived while it was seated at that table (App.jsx);
  *   2. the DB row's hand id `<tableId>-<handNumber>-<seatIndex>-<ms>` — the
- *      server stores one row per recipient seat (durableState.handHistory);
+ *      server stores one row per recipient seat (durableState.handHistory).
+ *      Only for a row from before the server named his seat itself: since
+ *      2026-10-11 it stamps `tableId` on every copy and `viewerSeat` on the
+ *      copies of players who were IN the hand. A row with the first and not
+ *      the second is a hand he only watched (after a bust): the seat in its id
+ *      is his old chair, and somebody else may sit in it by now (2026-12-27:
+ *      after a reload the Last Hand said "You won" for another player's hand);
  *   3. exactly ONE player row named like the player (seat names are the
  *      account display name, R1 contract #3).
  * No own row → the record is not the player's hand and is left out.
@@ -52,7 +58,9 @@ export function ownSeatOfRecord(rec, myName) {
   const players = Array.isArray(rec.players) ? rec.players : [];
   const has = (seat) => players.some((p) => p && p.seatIndex === seat);
   if (isInt(rec.yourSeat) && rec.yourSeat >= 0 && has(rec.yourSeat)) return rec.yourSeat;
-  const fromId = seatFromHandId(rec.handId);
+  if (isInt(rec.viewerSeat) && rec.viewerSeat >= 0 && has(rec.viewerSeat)) return rec.viewerSeat;
+  const watchedCopy = rec.tableId != null && rec.tableId !== '';
+  const fromId = watchedCopy ? -1 : seatFromHandId(rec.handId);
   if (fromId >= 0 && has(fromId)) return fromId;
   const name = typeof myName === 'string' ? myName.trim().toLowerCase() : '';
   if (name) {
@@ -417,7 +425,7 @@ export function displayActionText(entry, streetBetBefore = 0, street = null) {
 /**
  * 2026-12-27 (Last Hand rebuilt) — an action in a bar player's words, without
  * the player's name: 'Fold', 'Check', 'Call 400', 'Bet 500', 'Raise to 1,200',
- * 'All-in for 900', 'Gets 300 back'. `text` = displayActionText's (so an old
+ * 'All-in for 900', 'Got 300 back'. `text` = displayActionText's (so an old
  * record's opening raise already reads as a bet); `allIn` = the action took
  * his last chip. A text it does not know is shown as it is, never dropped.
  */
@@ -427,18 +435,20 @@ export function plainActionText(text, allIn = false) {
   const n = p.n.toLocaleString('en-US');
   const tail = allIn ? ', all-in' : '';
   switch (p.kind) {
-    case 'ante': return `Ante ${n}`;
-    case 'sb': return `Small blind ${n}`;
-    case 'bb': return `Big blind ${n}`;
-    case 'dead': return `Missed blind ${n}`;
+    case 'ante': return `Ante ${n}${tail}`;
+    case 'sb': return `Small blind ${n}${tail}`;
+    case 'bb': return `Big blind ${n}${tail}`;
+    case 'dead': return `Missed blind ${n}${tail}`;
     case 'call': return `Call ${n}${tail}`;
     case 'bet': return `Bet ${n}${tail}`;
     case 'raise': return `Raise to ${n}${tail}`;
     case 'allin': return `All-in for ${n}`;
-    case 'return': return `Gets ${n} back`;
+    case 'return': return `Got ${n} back`;
     case 'fold': return /left/i.test(t) ? 'Fold (left the table)' : 'Fold';
     case 'check': return 'Check';
-    default: return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+    default:
+      if (/^posted bring-in /i.test(t)) return `Bring-in ${t.slice(16).trim()}`;
+      return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
   }
 }
 
@@ -446,7 +456,7 @@ export function plainActionText(text, allIn = false) {
 export function winnerHandText(name) {
   if (typeof name !== 'string') return '';
   const t = name.trim();
-  return !t || t.toLowerCase() === 'won by fold' ? '' : t;
+  return !t || /^(won by fold|unknown)$/i.test(t) ? '' : t;
 }
 
 /**

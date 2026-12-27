@@ -3,10 +3,10 @@
  * result, and what happened street by street. Each only draws an entry of
  * utils/lastHands.js; none of them decides anything.
  */
-import { memo, useEffect, useRef } from 'react';
-import PlayCard from './PlayCard';
+import { Fragment, memo, useEffect, useRef } from 'react';
+import PlayCard, { HandWords } from './PlayCard';
 import {
-  chips, endingLines, isBest, playersOf, resultLine, sidePotsOf, stakesText, streetsOf, stripAmount, whereAndWhen, winningCards,
+  chips, endingLines, isBest, isBoardGame, playersOf, resultParts, sidePotsOf, stakesText, streetsOf, stripAmount, stripWords, whereAndWhen, winningCards,
 } from '../../utils/lastHands';
 
 const cardKey = (c, i) => `${c.rank}-${c.suit}-${i}`;
@@ -37,7 +37,7 @@ export const HandStrip = memo(function HandStrip({ items, openKey, newKeys, onPi
             type="button"
             className={`lasth-chip lasth-chip--${amount.tone}${isOpen ? ' lasth-chip--open' : ''}${fresh ? ' lasth-chip--new' : ''}`}
             aria-current={isOpen ? 'true' : undefined}
-            aria-label={e.own ? `Hand ${e.n}, ${amount.text}${fresh ? ', new' : ''}` : 'A hand you watched'}
+            aria-label={`${stripWords(e)}${fresh ? ', new' : ''}`}
             onClick={() => onPick(e)}
           >
             <span className="lasth-chip__n">{fresh ? 'New' : (e.own ? e.n : '')}</span>
@@ -54,11 +54,9 @@ export const HandStrip = memo(function HandStrip({ items, openKey, newKeys, onPi
   );
 });
 
-const BOARD_GAMES = /^(texas-holdem|holdem|omaha.*|short-deck|pineapple|crazy-pineapple)$/i;
-
 function Board({ rec, best }) {
   const board = Array.isArray(rec.communityCards) ? rec.communityCards.filter(Boolean) : [];
-  if (!board.length && !BOARD_GAMES.test(rec.variant || 'texas-holdem')) return null; // Stud / Draw: no board at all
+  if (!board.length && !isBoardGame(rec)) return null; // Stud / Draw: no board at all
   if (!board.length) return <div className="lasth-noboard">The hand ended before the flop</div>;
   return (
     <div className="lasth-board" role="group" aria-label="The board">
@@ -73,7 +71,7 @@ function PlayerRow({ r, best }) {
   const net = typeof r.net === 'number' ? r.net : (r.won ? r.amount : 0);
   const amount = net > 0 ? `+${chips(net)}` : net < 0 ? `-${chips(-net)}` : '';
   return (
-    <li className={`lasth-row${r.won ? ' lasth-row--won' : ''}${r.me ? ' lasth-row--me' : ''}${r.folded ? ' lasth-row--folded' : ''}${r.cards && r.cards.length > 2 ? ' lasth-row--many' : ''}`}>
+    <li className={`lasth-row${r.won ? ' lasth-row--won' : ''}${r.me ? ' lasth-row--me' : ''}${r.folded ? ' lasth-row--folded' : ''}${r.cards && r.cards.length > 4 ? ' lasth-row--wide' : r.cards && r.cards.length > 2 ? ' lasth-row--many' : ''}`}>
       <span className="lasth-row__cards">
         {r.cards
           ? r.cards.map((c, i) => <PlayCard key={cardKey(c, i)} card={c} size="md" best={r.won && r.shown && isBest(best, c)} />)
@@ -86,7 +84,7 @@ function PlayerRow({ r, best }) {
         </span>
         {(r.note || r.showedAfter) && (
           <span className={`lasth-row__note${r.handName ? ' lasth-row__note--hand' : ''}`}>
-            {[r.note, r.showedAfter ? 'showed after' : ''].filter(Boolean).join(', ')}
+            <HandWords text={[r.note, r.showedAfter ? 'showed after' : ''].filter(Boolean).join(', ')} />
           </span>
         )}
       </span>
@@ -95,10 +93,15 @@ function PlayerRow({ r, best }) {
   );
 }
 
+/** 'Riley K., Morgan T., Quinn D.': a line never breaks inside a name. */
+const Names = ({ names }) => names.map((n, i) => (
+  <Fragment key={i}>{i > 0 && ' '}<span className="lasth-nobreak">{n}{i < names.length - 1 && ','}</span></Fragment>
+));
+
 /** The result at a glance: the big line, the board, who won with what, his own cards. */
 export const HandResult = memo(function HandResult({ entry, now }) {
   const rec = entry.rec;
-  const line = resultLine(entry);
+  const line = resultParts(entry);
   const best = winningCards(rec);
   const { rows, folded, satOut } = playersOf(entry);
   const pots = sidePotsOf(rec, entry.mine ? entry.mine.seat : -1);
@@ -106,9 +109,13 @@ export const HandResult = memo(function HandResult({ entry, now }) {
   const small = whereAndWhen(rec, now);
   return (
     <section className={`lasth-result lasth-tone--${line.tone}`} aria-label="The result">
-      <div className="lasth-line-box" aria-live="polite">
+      <div className="lasth-line-box">
         <div className="lasth-headline">{line.headline}</div>
-        {line.detail && <div className="lasth-detail">{line.detail}</div>}
+        {line.parts.length > 0 && (
+          <div className="lasth-detail">
+            {line.parts.map((t, i) => <Fragment key={t}>{i > 0 && ' '}<span>{t}{i < line.parts.length - 1 && '.'}</span></Fragment>)}
+          </div>
+        )}
       </div>
       <Board rec={rec} best={best} />
       <ul className="lasth-rows">
@@ -128,10 +135,10 @@ export const HandResult = memo(function HandResult({ entry, now }) {
         </ul>
       )}
       {folded.length > 0 && (
-        <p className="lasth-quiet"><span className="lasth-quiet__k">Folded</span> {folded.map((r) => (r.tags.includes('Dealer') ? `${r.name} (dealer)` : r.name)).join(', ')}</p>
+        <p className="lasth-quiet"><span className="lasth-quiet__k">Folded</span> <Names names={folded.map((r) => (r.tags.includes('Dealer') ? `${r.name} (dealer)` : r.name))} /></p>
       )}
       {satOut.length > 0 && (
-        <p className="lasth-quiet"><span className="lasth-quiet__k">Sat out</span> {satOut.join(', ')}</p>
+        <p className="lasth-quiet"><span className="lasth-quiet__k">Sat out</span> <Names names={satOut} /></p>
       )}
       {(stakes || small.length > 0) && (
         <p className="lasth-meta">{[stakes, ...small].filter(Boolean).map((t) => <span key={t}>{t}</span>)}</p>
@@ -144,7 +151,7 @@ export const HandResult = memo(function HandResult({ entry, now }) {
 export const HandStory = memo(function HandStory({ entry }) {
   const streets = streetsOf(entry);
   const end = endingLines(entry);
-  if (!streets.length) return null;
+  if (!streets.length && !end.length) return null;
   return (
     <section className="lasth-story" aria-label="What happened">
       <h3 className="lasth-story__title">What happened</h3>
@@ -168,7 +175,7 @@ export const HandStory = memo(function HandStory({ entry }) {
       ))}
       <div className="lasth-street lasth-street--end">
         {end.map((l) => (
-          <div key={l.who} className={`lasth-act lasth-act--end${l.me ? ' lasth-act--me' : ''}`}>
+          <div key={l.seat} className={`lasth-act lasth-act--end${l.me ? ' lasth-act--me' : ''}`}>
             <span><b>{l.who}</b> {l.text}</span>
           </div>
         ))}

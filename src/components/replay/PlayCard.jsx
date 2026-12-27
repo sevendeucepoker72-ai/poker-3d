@@ -5,7 +5,7 @@
  * chose: normal, four-colour or colour-blind (cardUtils.getCardColor). The old
  * replay drew dark spades on a dark blue chip.
  */
-import { useSyncExternalStore } from 'react';
+import { Fragment, useSyncExternalStore } from 'react';
 import { SUIT_INDEX_TO_SYMBOL, SUIT_SYMBOLS, getCardColor, serverRankDisplay } from '../../utils/cardUtils';
 import { loadSettings, SETTINGS_EVENT } from '../../services/settingsPrefs';
 import { cardWords } from '../../utils/lastHands';
@@ -19,6 +19,11 @@ const deckOf = () => {
   try { const s = loadSettings(); return `${s.colorBlindMode ? 'cb' : ''}|${s.fourColorDeck ? '4' : ''}`; } catch { return '|'; }
 };
 const useColorBlind = () => useSyncExternalStore(subscribe, deckOf, () => '|').startsWith('cb');
+
+/** '3-card hand (7-high)': a line never breaks inside '7-high' or a low like '1-2-3-6-7'. */
+export const HandWords = ({ text }) => String(text).split(' ').map((w, i) => (
+  <Fragment key={i}>{i > 0 && ' '}{w.includes('-') ? <span className="lasth-nobreak">{w}</span> : w}</Fragment>
+));
 
 /** `card` null = a face-down card; `best` = one of the five that won (gold edge). */
 export default function PlayCard({ card, size = 'md', best = false, dim = false }) {

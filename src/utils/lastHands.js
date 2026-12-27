@@ -24,8 +24,9 @@
 
 import {
   handKey, ownHandResult, ownHoleCardsOf, rowNotDealtIn, rowIsMidHandJoiner, potTotal, recordStakes,
-  winnerHandText, plainActionText, parseLogAction, autoActionNote,
+  winnerHandText, plainActionText, parseLogAction, autoActionNote, recordIsTournament,
 } from './handLog.js';
+import { sanitizeShownCards } from './tablePayload.js';
 import { evaluateHandStrength } from './handStrength.js';
 import { buildReplaySteps } from '../components/replay/replaySteps.js';
 
@@ -57,7 +58,31 @@ export function cardWords(card) {
 // ── Which hands ────────────────────────────────────────────────────────────
 
 /** A record the screen can show at all. */
-const usable = (rec) => !!rec && typeof rec === 'object' && list(rec.players).some((p) => p && isInt(p.seatIndex));
+export const usable = (rec) => !!rec && typeof rec === 'object' && list(rec.players).some((p) => p && isInt(p.seatIndex));
+
+/** A list of real cards or nothing: a hand with one damaged card in it is a hidden hand, never half of one. */
+const wholeHand = (v) => (Array.isArray(v) && v.length ? sanitizeShownCards(v) : v);
+/**
+ * A stored record as the screen can draw it. One damaged old hand (a missing
+ * player row, a card that is null) must never take the whole screen down with
+ * it: rows without a seat go, a hand with a card that is no card reads as not
+ * shown, and the board keeps its real cards. A sound record comes back as it is.
+ */
+export function cleanRecord(rec) {
+  if (!usable(rec)) return rec;
+  const out = {};
+  const players = rec.players.filter((p) => p && isInt(p.seatIndex)).map((p) => {
+    const cards = wholeHand(p.holeCards);
+    return cards === p.holeCards || (cards && cards.length === p.holeCards.length) ? p : { ...p, holeCards: null };
+  });
+  if (players.length !== rec.players.length || players.some((p, i) => p !== rec.players[i])) out.players = players;
+  if (Array.isArray(rec.communityCards)) {
+    const board = rec.communityCards.filter((c) => sanitizeShownCards([c]));
+    if (board.length !== rec.communityCards.length) out.communityCards = board;
+  }
+  if (rec.viewerHoleCards && !wholeHand(rec.viewerHoleCards)) out.viewerHoleCards = null;
+  return Object.keys(out).length ? { ...rec, ...out } : rec;
+}
 
 const epochMs = (v) => {
   if (v == null || v === '') return null;
@@ -69,6 +94,28 @@ const epochMs = (v) => {
 export function handTimeOf(rec) {
   if (!rec || typeof rec !== 'object') return null;
   return epochMs(rec.endedAt) ?? epochMs(rec.receivedAt) ?? epochMs(rec.timestamp);
+}
+
+/** The same by the server's clock only (a phone's clock may be hours off). */
+const serverTimeOf = (rec) => epochMs(rec.endedAt) ?? epochMs(rec.timestamp);
+
+// How the table shows an all-in run-out of a tournament hand (the hand-end
+// contract, 2026-12-27): one street every 1.2 s, the winner 0.6 s after the last.
+const RUNOUT_STEP_MS = 1200;
+const RUNOUT_TAIL_MS = 600;
+/**
+ * How long (ms) this hand must still stay out of the list: the server sends
+ * the finished hand at once, while the table is still turning the board over.
+ * Its chip, or the button, must not tell who won before the table does.
+ * 0 = it may be shown (every hand but a tournament run-out that just came in).
+ */
+export function revealWait(rec, now) {
+  if (!rec || typeof rec !== 'object' || ![0, 3, 4].includes(rec.runoutFrom) || !recordIsTournament(rec)) return 0;
+  const came = epochMs(rec.receivedAt);
+  if (came === null || !Number.isFinite(now)) return 0;
+  const hold = (rec.runoutFrom === 0 ? 3 : 5 - rec.runoutFrom) * RUNOUT_STEP_MS + RUNOUT_TAIL_MS;
+  const left = came + hold - now;
+  return left > 0 && left <= hold ? left : 0;
 }
 
 /** One hand's key in the list: `<tableId>:<handNumber>`; a record without a table falls back to its own id. */
@@ -98,8 +145,10 @@ function mergeCopies(a, b) {
  * goes right after its neighbour there: no clock is needed (a phone's clock
  * may be off from the server's stamps). Lists with no hand in common are put
  * together by time; with no time either, the table's (live) hands come last.
+ * `join(second, first)` = one record of a hand both lists have (the store's
+ * hydrateHandLog keeps the server's copy as it is).
  */
-export function mergeHandLists(logRecords, tableRecords) {
+export function mergeHandLists(logRecords, tableRecords, join = mergeCopies) {
   const slots = [];
   const at = new Map();
   for (const rec of list(logRecords)) {
@@ -113,14 +162,23 @@ export function mergeHandLists(logRecords, tableRecords) {
   const tail = [];
   let prev = null;
   let head = [];
+  // hands from before the first one both lists have: in front of it, and in
+  // front of every older hand the server's own clock says came later
+  const putBefore = (records, slot) => {
+    for (const rec of records) {
+      const t = serverTimeOf(rec);
+      const later = t === null ? null : slots.slice(0, slots.indexOf(slot)).find((s) => { const st = s.rec && serverTimeOf(s.rec); return st !== null && st > t; });
+      (later || slot).before.push(rec);
+    }
+  };
   for (const rec of list(tableRecords)) {
     if (!usable(rec)) continue;
     const id = handIdOf(rec);
     const slot = at.get(id);
     // the table's copy went through the store's checks: it comes first
     if (slot && slot.rec) {
-      slot.rec = mergeCopies(rec, slot.rec);
-      if (!prev && head.length) { slot.before.push(...head); head = []; }
+      slot.rec = join(rec, slot.rec);
+      if (!prev && head.length) { putBefore(head, slot); head = []; }
       prev = slot;
       continue;
     }
@@ -169,7 +227,7 @@ export function withShownCards(rec, shownCards) {
   if (!by || typeof by !== 'object') return rec;
   let changed = false;
   const players = list(rec.players).map((p) => {
-    const cards = p && by[p.seatIndex];
+    const cards = p && wholeHand(by[p.seatIndex]);
     if (!Array.isArray(cards) || !cards.length || (Array.isArray(p.holeCards) && p.holeCards.length)) return p;
     changed = true;
     return { ...p, shownAfter: cards };
@@ -182,10 +240,14 @@ export function withShownCards(rec, shownCards) {
  * { key, rec, own, n, total, mine } - `own` = he was dealt in, `n` of `total`
  * counts his own hands only, `mine` = his result (ownHandResult) or null.
  * Watched hands: only those of the newest hand's table, never more than
- * WATCHED_HANDS_MAX and never at the cost of one of his own.
+ * WATCHED_HANDS_MAX and never at the cost of one of his own. With `now` (ms),
+ * a hand whose board the table is still turning over is left out (revealWait).
  */
-export function buildLastHands({ logRecords, tableRecords, myName, shownCards, max = LAST_HANDS_MAX, maxWatched = WATCHED_HANDS_MAX } = {}) {
-  const merged = mergeHandLists(logRecords, tableRecords);
+export function buildLastHands({ logRecords, tableRecords, myName, shownCards, now = null, max = LAST_HANDS_MAX, maxWatched = WATCHED_HANDS_MAX } = {}) {
+  const all = mergeHandLists(logRecords, tableRecords);
+  // (a table that has gone on to a later hand is done turning cards over)
+  const lastOf = new Map(all.map((r) => [String(r.tableId ?? ''), r]));
+  const merged = all.filter((r) => lastOf.get(String(r.tableId ?? '')) !== r || !revealWait(r, now)).map(cleanRecord);
   const newest = merged[merged.length - 1] || null;
   const entries = merged.map((raw) => {
     const rec = withShownCards(seatStamped(raw), shownCards);
@@ -201,7 +263,7 @@ export function buildLastHands({ logRecords, tableRecords, myName, shownCards, m
 
 /** One record as an entry of its own (a shared link, or a hand no list has any more). */
 export function soloEntry(rec, myName = '', { shared = false } = {}) {
-  const stamped = usable(rec) ? seatStamped(rec) : rec;
+  const stamped = usable(rec) ? seatStamped(cleanRecord(rec)) : rec;
   const mine = shared ? null : dealtInResult(stamped, myName);
   return { key: handIdOf(rec), rec: stamped, own: !!mine, mine, n: 0, total: 0, ...(shared ? { shared: true } : {}) };
 }
@@ -266,6 +328,25 @@ export function ownTurnOf(gs) {
   }
   if (gs.activeSeatIndex !== seat) return off;
   return { mine: true, startedAt: num(gs.turnStartedAt), timeoutMs: num(gs.turnTimeout) || 30000 };
+}
+
+/**
+ * The turn the open screen has to give way to: the one at the table on screen,
+ * else his turn at ANOTHER table he plays (`elsewhere`; the soonest to run
+ * out). The screen covers the table tabs, so nothing else would tell him.
+ */
+export function turnToShow(gameState, activeTables) {
+  const here = ownTurnOf(gameState);
+  if (here.mine || !activeTables || typeof activeTables.forEach !== 'function') return here;
+  let other = null;
+  activeTables.forEach((entry) => {
+    const gs = entry && entry.gameState;
+    if (!gs || (gameState && sameId(gs.tableId, gameState.tableId))) return;
+    const t = ownTurnOf(gs);
+    if (!t.mine || !(t.startedAt > 0)) return;
+    if (!other || t.startedAt + t.timeoutMs < other.startedAt + other.timeoutMs) other = { ...t, elsewhere: true };
+  });
+  return other || here;
 }
 
 /** Whole seconds left on that turn (null = the clock is not known). */
@@ -342,9 +423,27 @@ export function stripAmount(entry) {
   return { text: net === 0 ? 'Even' : 'Lost', tone: net === 0 ? 'even' : 'loss' };
 }
 
-/** What the hand did to a seat's stack (insurance included), or null when the record has no stacks. */
-const netOf = (row) => (row && typeof row.endChips === 'number' && typeof row.startChips === 'number'
-  ? row.endChips - row.startChips + num(row.insuranceDelta) : null);
+/** The strip's chip in words, for a screen reader: 'Hand 3, won 2,075' / 'Hand 4, folded, cost 300'. */
+export function stripWords(entry) {
+  if (!entry || !entry.own || !entry.mine) return 'A hand you watched';
+  const m = entry.mine;
+  const net = typeof m.net === 'number' ? m.net : (m.won ? m.chipsWon : null);
+  const what = net > 0 ? `won ${chips(net)}`
+    : m.folded && !m.won ? `folded${net < 0 ? `, cost ${chips(-net)}` : ''}`
+      : net < 0 ? `lost ${chips(-net)}` : net === 0 ? 'broke even' : 'lost';
+  return `Hand ${entry.n}, ${what}`;
+}
+
+/**
+ * What the hand did to a seat's stack (insurance included), or null when the
+ * record has no stacks. A seat that folded and won nothing can only have gone
+ * down: a rise there is chips he added, not a win (as in handLog ownHandResult).
+ */
+const netOf = (row, won) => {
+  if (!row || typeof row.endChips !== 'number' || typeof row.startChips !== 'number') return null;
+  const moved = row.endChips - row.startChips;
+  return (row.folded === true && !won ? Math.min(0, moved) : moved) + num(row.insuranceDelta);
+};
 
 /** Everyone who took chips, most first: { seat, name, me, amount (from the pots), net, handName ('' unless he showed his cards) }. */
 export function winnersOf(rec, mySeat = -1) {
@@ -354,7 +453,7 @@ export function winnersOf(rec, mySeat = -1) {
     const seat = isInt(w.seatIndex) ? w.seatIndex : -1;
     const row = list(rec.players).find((p) => p && p.seatIndex === seat);
     const shown = !!row && list(row.holeCards).length > 0;
-    const cur = bySeat.get(seat) || { seat, name: nameText(row ? row.name : w.name, seat), me: seat >= 0 && seat === mySeat, amount: 0, net: netOf(row), handName: '' };
+    const cur = bySeat.get(seat) || { seat, name: nameText(row ? row.name : w.name, seat), me: seat >= 0 && seat === mySeat, amount: 0, net: netOf(row, true), handName: '' };
     cur.amount += Math.max(0, num(w.chipsWon));
     if (!cur.handName && shown) cur.handName = winnerHandText(w.handName) || winnerHandText(row.handName);
     bySeat.set(seat, cur);
@@ -363,7 +462,7 @@ export function winnersOf(rec, mySeat = -1) {
 }
 
 /** ' with a Full House' / ' with Two Pair, Kings and 7s' ('' without a name). */
-const withHand = (name) => (name ? ` with ${/^(straight|flush|full house|royal flush|pair)/i.test(name) ? 'a ' : ''}${name}` : '');
+export const withHand = (name) => (name ? ` with ${/^(straight|flush|full house|royal flush|pair|\d-card)/i.test(name) ? 'a ' : ''}${name}` : '');
 
 const joinNames = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
@@ -383,13 +482,15 @@ export function sidePotsOf(rec, mySeat = -1) {
   });
 }
 
+/** The hand's own log in order ([] = an old record, or a game whose record has none: only each player's own list). */
+const logOf = (rec) => list(rec && rec.actionLog).filter((a) => a && typeof a === 'object' && isInt(a.seatIndex) && typeof a.action === 'string');
+
 const STREET_WORDS = { PreFlop: 'before the flop', Flop: 'on the flop', Turn: 'on the turn', River: 'on the river' };
 /** { [seat]: 'before the flop' | 'on the flop' | ... } for every fold the record tells the street of. */
 function foldStreets(rec) {
   const out = {};
   let street = 'PreFlop';
-  for (const a of list(rec && rec.actionLog)) {
-    if (!a || typeof a.action !== 'string') continue;
+  for (const a of logOf(rec)) {
     if (typeof a.street === 'string' && a.street) street = a.street;
     if (parseLogAction(a.action).kind === 'fold') out[a.seatIndex] = STREET_WORDS[street] || '';
   }
@@ -404,19 +505,24 @@ function foldStreets(rec) {
  * table's "wins 3,575" are plainly the same hand.
  */
 export function resultLine(entry) {
+  const { parts, ...line } = resultParts(entry);
+  return { ...line, detail: parts.join('. ') };
+}
+/** The same with `parts`: the sentences of `detail`, so a narrow phone breaks the line between two of them. */
+export function resultParts(entry) {
   const rec = entry && entry.rec;
   const m = entry && entry.mine;
   const winners = winnersOf(rec, m ? m.seat : -1);
   if (!m) {
-    if (!winners.length) return { tone: 'watched', headline: 'Hand over', detail: '' };
+    if (!winners.length) return { tone: 'watched', headline: 'Hand over', parts: [] };
     const pot = potTotal(rec);
     const sides = sidePotsOf(rec).length > 0;
-    if (winners.length > 1 && !sides) return { tone: 'watched', headline: 'Split pot', detail: `${joinNames(winners.map((w) => w.name))} shared ${chips(pot)}` };
+    if (winners.length > 1 && !sides) return { tone: 'watched', headline: 'Split pot', parts: [`${joinNames(winners.map((w) => w.name))} shared ${chips(pot)}`] };
     const top = winners[0];
     return {
       tone: 'watched',
       headline: `${top.name} won ${chips(top.net > 0 ? top.net : top.amount)}`,
-      detail: sides ? `${chips(pot)} in the pots` : `The pot was ${chips(pot)}`,
+      parts: [sides ? `${chips(pot)} in the pots` : `The pot was ${chips(pot)}`],
     };
   }
   const net = m.net;
@@ -424,30 +530,30 @@ export function resultLine(entry) {
   const put = typeof net === 'number' ? m.chipsWon - net + (m.insuranceDelta || 0) : null; // what he put into the pot
   const others = winners.filter((w) => !w.me);
   const row = list(rec.players).find((p) => p && p.seatIndex === m.seat) || {};
-  const say = (...parts) => parts.filter(Boolean).join('. ');
+  const say = (...words) => words.filter(Boolean);
   const insurance = m.insuranceDelta ? `Insurance ${m.insuranceDelta > 0 ? 'paid you' : 'cost you'} ${chips(Math.abs(m.insuranceDelta))}` : '';
   const winner = !others.length ? ''
     : others.length > 1 && !sidePotsOf(rec, m.seat).length ? `${joinNames(others.map((w) => w.name))} split the pot`
       : others[0].handName ? `${others[0].name} won${withHand(others[0].handName)}` : `${others[0].name} took the pot of ${chips(pot)}`;
   if (m.folded && !m.won) {
     const cost = typeof net === 'number' && net < 0 ? `It cost you ${chips(-net)}` : 'It cost you nothing';
-    return { tone: 'fold', headline: 'You folded', detail: say(cost, winner) };
+    return { tone: 'fold', headline: 'You folded', parts: say(cost, winner) };
   }
   if (m.won) {
     const got = !others.length ? `The pot was ${chips(pot)}`
       : sidePotsOf(rec, m.seat).length ? `You took ${chips(m.chipsWon)} of the ${chips(pot)} in the pots`
         : `You split a pot of ${chips(pot)}`;
-    if (net === null) return { tone: 'win', headline: `You won ${chips(m.chipsWon)}`, detail: got };
-    const detail = say(got, put > 0 ? `You put in ${chips(put)}` : '', insurance);
-    if (net > 0) return { tone: 'win', headline: `You won ${chips(net)}`, detail };
-    if (net === 0) return { tone: 'even', headline: 'You broke even', detail };
-    return { tone: 'loss', headline: `You lost ${chips(-net)}`, detail };
+    if (net === null) return { tone: 'win', headline: `You won ${chips(m.chipsWon)}`, parts: say(got) };
+    const parts = say(got, put > 0 ? `You put in ${chips(put)}` : '', insurance);
+    if (net > 0) return { tone: 'win', headline: `You won ${chips(net)}`, parts };
+    if (net === 0) return { tone: 'even', headline: 'You broke even', parts };
+    return { tone: 'loss', headline: `You lost ${chips(-net)}`, parts };
   }
-  if (net === null) return { tone: 'loss', headline: 'You lost', detail: winner };
-  if (net === 0) return { tone: 'even', headline: 'You broke even', detail: say(insurance, winner) };
-  if (net > 0) return { tone: 'win', headline: `You won ${chips(net)}`, detail: say(insurance, winner) };
+  if (net === null) return { tone: 'loss', headline: 'You lost', parts: say(winner) };
+  if (net === 0) return { tone: 'even', headline: 'You broke even', parts: say(insurance, winner) };
+  if (net > 0) return { tone: 'win', headline: `You won ${chips(net)}`, parts: say(insurance, winner) };
   const out = num(row.startChips) > 0 && num(row.endChips) + (m.insuranceDelta || 0) <= 0;
-  return { tone: 'loss', headline: `You lost ${chips(-net)}`, detail: say(winner, out ? 'That was all your chips' : '', insurance) };
+  return { tone: 'loss', headline: `You lost ${chips(-net)}`, parts: say(winner, out ? 'That was all your chips' : '', insurance) };
 }
 
 /** Short words for one player's part in the hand (never a hand name for cards nobody saw). */
@@ -487,7 +593,7 @@ export function playersOf(entry) {
     const cards = shown || after || (list(mineCards).length ? mineCards : null);
     const r = {
       seat, me, name: nameText(p.name, seat), won: !!w, amount: w ? w.amount : 0,
-      net: me && entry.mine ? entry.mine.net : netOf(p),
+      net: me && entry.mine ? entry.mine.net : netOf(p, !!w),
       cards, shown: !!shown, showedAfter: !!after, onlyHeSees: me && !!cards && !shown && !after,
       handName: shown ? (w && w.handName) || winnerHandText(p.handName) : '',
       mucked: p.mucked === true, folded: p.folded === true, foldedAt: folds[seat] || '', uncontested: live.length < 2, tags: tags[seat] || [],
@@ -505,9 +611,12 @@ export function playersOf(entry) {
 export function seatTags(rec) {
   const out = {};
   const add = (seat, t) => { if (!isInt(seat) || seat < 0) return; (out[seat] = out[seat] || []).push(t); };
-  if (rec && isInt(rec.buttonSeat)) add(rec.buttonSeat, 'Dealer');
-  for (const a of list(rec && rec.actionLog)) {
-    const k = a && typeof a.action === 'string' ? parseLogAction(a.action).kind : '';
+  // (Stud has no dealer button: the server still counts one)
+  if (rec && isInt(rec.buttonSeat) && !/stud|razz/i.test(rec.variant || '')) add(rec.buttonSeat, 'Dealer');
+  const log = logOf(rec);
+  const posts = log.length ? log : list(rec && rec.players).flatMap((p) => list(p && p.actions).map((action) => ({ seatIndex: p.seatIndex, action: String(action) })));
+  for (const a of posts) {
+    const k = parseLogAction(a.action).kind;
     if (k === 'sb') add(a.seatIndex, 'Small blind');
     if (k === 'bb') add(a.seatIndex, 'Big blind');
   }
@@ -571,7 +680,12 @@ export function whereAndWhen(rec, now = null) {
 
 // ── What happened, street by street ────────────────────────────────────────
 
+/** A game with a board (Stud and the draw games have none). */
+export const isBoardGame = (rec) => /^(texas-holdem|holdem|omaha.*|short-deck|pineapple|crazy-pineapple)$/i.test((rec && rec.variant) || 'texas-holdem');
+const DRAW_GAMES = /^(five-card-draw|triple-draw|badugi)$/i;
 const STREET_TITLE = { PreFlop: 'Preflop', ThirdStreet: 'Third street', FourthStreet: 'Fourth street', FifthStreet: 'Fifth street', SixthStreet: 'Sixth street', SeventhStreet: 'Seventh street', Bet1: 'First bets', Bet2: 'Second bets', Bet3: 'Third bets', Bet4: 'Last bets', Draw1: 'First draw', Draw2: 'Second draw', Draw3: 'Third draw' };
+/** 'ThirdStreet' -> 'Third street', for the replay's heading; a word it does not know stays. */
+export const streetTitle = (phase) => STREET_TITLE[phase] || (typeof phase === 'string' ? phase : '');
 
 /**
  * The hand in plain lines: [{ key, title, cards (this street's new board
@@ -580,10 +694,14 @@ const STREET_TITLE = { PreFlop: 'Preflop', ThirdStreet: 'Third street', FourthSt
  * the other share a line; `quiet` = the words of a street without any betting.
  * The pots and the order are the replay's own (replaySteps), so the list and
  * 'Play it back' can never tell two different stories.
+ * A record without a log (an old one) only knows what each player did, not
+ * when: one part, a line per player, and no street is guessed.
  */
 export function streetsOf(entry) {
   const rec = entry && entry.rec;
   const mySeat = entry && entry.mine ? entry.mine.seat : -1;
+  if (!usable(rec)) return [];
+  if (!logOf(rec).length) return movesByPlayer(rec, mySeat);
   const steps = buildReplaySteps(rec);
   if (!steps.length) return [];
   const streets = [];
@@ -614,7 +732,7 @@ export function streetsOf(entry) {
     const kind = parseLogAction(text).kind;
     if (kind === 'ante') { cur.pot = st.pot; continue; }
     if (st.type === 'blinds' && cur === start) cur.pot = st.pot;
-    const allIn = num(p.chips) <= 0 && (kind === 'call' || kind === 'bet' || kind === 'raise');
+    const allIn = num(p.chips) <= 0 && ['call', 'bet', 'raise', 'sb', 'bb', 'dead'].includes(kind);
     const me = st.activeSeat === mySeat;
     push({
       names: [me ? 'You' : nameText(p.name, st.activeSeat)], seats: [st.activeSeat], me,
@@ -622,8 +740,14 @@ export function streetsOf(entry) {
       tone: kind === 'fold' ? 'fold' : kind === 'check' ? 'check' : (kind === 'sb' || kind === 'bb' || kind === 'dead' || kind === 'return') ? 'post' : kind === 'call' ? 'call' : 'bet',
     });
   }
-  // a game without a preflop (Stud, Draw) starts at its own first street
-  if (streets.length > 1 && !start.lines.length) streets.shift();
+  // a game without a preflop starts at its own first street: Stud's bring-in is
+  // part of third street, a draw game's blinds and first bets are 'First bets'
+  if (streets.length > 1 && streets[1].key === 'ThirdStreet') {
+    streets[1].lines.unshift(...start.lines);
+    streets[1].pot = start.lines.length ? start.pot : streets[1].pot;
+    streets.shift();
+  } else if (streets.length > 1 && !start.lines.length) streets.shift();
+  if (streets[0] === start && DRAW_GAMES.test(rec.variant || '')) start.title = STREET_TITLE.Bet1;
   for (const s of streets) {
     if (!s.lines.length) s.quiet = 'No more betting';
     s.lines = s.lines.map(({ names, ...l }) => ({ ...l, who: joinNames(names) }));
@@ -631,12 +755,25 @@ export function streetsOf(entry) {
   return streets;
 }
 
+/** What each player did, for a record that has no log: 'Morgan T.' 'Small blind 10, Call 30, Fold'. */
+function movesByPlayer(rec, mySeat) {
+  const lines = [];
+  for (const p of list(rec.players)) {
+    if (!p || !isInt(p.seatIndex) || rowNotDealtIn(rec, p)) continue;
+    const words = list(p.actions).filter((a) => typeof a === 'string' && parseLogAction(a).kind !== 'ante').map((a) => plainActionText(a)).filter(Boolean);
+    if (!words.length) continue;
+    const me = p.seatIndex === mySeat;
+    lines.push({ who: me ? 'You' : nameText(p.name, p.seatIndex), seats: [p.seatIndex], me, text: words.join(', '), tone: 'call' });
+  }
+  return lines.length ? [{ key: 'Moves', title: 'What each player did', cards: [], pot: 0, lines, quiet: '' }] : [];
+}
+
 /** The last lines under the streets: who took the pot(s) - 'Riley K.' 'took 17,250 with a Flush'. */
 export function endingLines(entry) {
   const rec = entry && entry.rec;
   if (!usable(rec)) return [];
   const mySeat = entry.mine ? entry.mine.seat : -1;
-  return winnersOf(rec, mySeat).map((w) => ({ who: w.me ? 'You' : w.name, me: w.me, text: `took ${chips(w.amount)}${withHand(w.handName)}` }));
+  return winnersOf(rec, mySeat).map((w) => ({ seat: w.seat, who: w.me ? 'You' : w.name, me: w.me, text: `took ${chips(w.amount)}${withHand(w.handName)}` }));
 }
 
 // ── Cards shown after the hand (muckedHandRevealed) ─────────────────────────

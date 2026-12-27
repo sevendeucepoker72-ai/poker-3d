@@ -10,8 +10,9 @@
 import { useState, useEffect, useImperativeHandle, useRef, useCallback, useMemo } from 'react';
 import { evaluateHandStrength } from '../../utils/handStrength';
 import { buildReplaySteps } from './replaySteps';
-import { winnerHandText, autoActionNote, plainActionText } from '../../utils/handLog';
-import PlayCard from './PlayCard';
+import { autoActionNote, plainActionText } from '../../utils/handLog';
+import { isBoardGame, streetTitle, winnersOf, withHand } from '../../utils/lastHands';
+import PlayCard, { HandWords } from './PlayCard';
 import './HandReplayViewer.css';
 
 // The table's own white card, small (it was a dark chip: a dark spade on it
@@ -35,6 +36,14 @@ export default function HandReplaySteps({ history, onClose, hideStrength = false
   const intervalRef = useRef(null);
 
   const step = steps[currentStep] || steps[0];
+  // The players in ONE order for the whole replay: who was still in at the end,
+  // then he himself, then who folded. A phone shows five or six of nine above
+  // the keys: the ones the hand is about are among them, and no tile jumps.
+  const seatRank = useMemo(() => {
+    const end = steps[steps.length - 1];
+    return new Map((end ? end.playerStates : []).map((p) => [p.seatIndex, !p.folded ? 0 : p.seatIndex === history.viewerSeat ? 1 : 2]));
+  }, [steps, history]);
+  const winners = useMemo(() => winnersOf(history), [history]);
   const playing = wantPlay && currentStep < steps.length - 1; // it stops by itself on the last step
 
   // Auto-play
@@ -72,6 +81,7 @@ export default function HandReplaySteps({ history, onClose, hideStrength = false
 
   // five places for the board from the first step when the hand had one
   const boardSize = steps.some((s) => s.communityCards.length > 0) ? 5 : 0;
+  const boardGame = boardSize > 0 || isBoardGame(history); // Stud and draw games have no board at all
   const dealt = !['setup', 'antes', 'blinds'].includes(step.type); // no cards on the table before the deal
   const progressPct = steps.length > 1 ? (currentStep / (steps.length - 1)) * 100 : 0;
 
@@ -86,7 +96,7 @@ export default function HandReplaySteps({ history, onClose, hideStrength = false
       <div className="replay-stage">
         {/* Left: Player list */}
         <div className="replay-players">
-          {step.playerStates.map((p) => {
+          {[...step.playerStates].sort((a, b) => seatRank.get(a.seatIndex) - seatRank.get(b.seatIndex)).map((p) => {
             const isActive = p.seatIndex === step.activeSeat;
             const isWinner = step.winners && step.winners.some((w) => w.seatIndex === p.seatIndex);
             return (
@@ -114,7 +124,7 @@ export default function HandReplaySteps({ history, onClose, hideStrength = false
                 </div>
                 {/* R3 (TABLEUI-6, contract H1) — a hand name only next to its shown cards. */}
                 {p.handName && p.revealed && p.holeCards && step.type === 'showdown' && (
-                  <span className="replay-player-hand-name">{p.handName}</span>
+                  <span className="replay-player-hand-name"><HandWords text={p.handName} /></span>
                 )}
                 {/* Hand equity at current street */}
                 {p.revealed && p.holeCards && step.communityCards.length >= 3 && !p.folded && (() => {
@@ -145,16 +155,18 @@ export default function HandReplaySteps({ history, onClose, hideStrength = false
 
         {/* Center: Community cards, pot, action */}
         <div className="replay-center">
-          <div className="replay-phase-label">{step.phase}</div>
+          <div className="replay-phase-label">
+            {step.type === 'showdown' && step.playerStates.filter((p) => !p.folded).length < 2 ? 'Everyone else folded' : streetTitle(step.phase)}
+          </div>
 
-          <div className="replay-community-cards">
+          {boardGame && <div className="replay-community-cards">
             {step.communityCards.map((c, i) => (
               <PlayCard key={i} card={c} size="xl" />
             ))}
             {boardSize > 0
               ? Array.from({ length: Math.max(0, boardSize - step.communityCards.length) }, (_, i) => <span key={`none${i}`} className="lh-card lh-card--xl lh-card--none" />)
-              : step.communityCards.length === 0 && <span className="replay-noboard">No community cards yet</span>}
-          </div>
+              : <span className="replay-noboard">The hand ended before the flop</span>}
+          </div>}
 
           <div className="replay-pot">Pot: {(step.pot || 0).toLocaleString()}</div>
 
@@ -176,13 +188,14 @@ export default function HandReplaySteps({ history, onClose, hideStrength = false
                 </span>
               </>
             )}
-            {step.type === 'showdown' && step.winners && step.winners.map((w, i) => (
-              <span key={i}>
+            {/* one line per winner (all his pots); his hand only when he showed it, never
+                'with Won by fold' for an uncontested pot (utils/lastHands winnersOf) */}
+            {step.type === 'showdown' && winners.map((w) => (
+              <span key={w.seat}>
                 <span className="replay-action-player">{w.name}</span>
                 <span className="replay-action-text"> took </span>
-                <span className="replay-action-amount">{(w.chipsWon || 0).toLocaleString()}</span>
-                {/* C1 — no 'with Won by fold' for an uncontested pot. */}
-                {winnerHandText(w.handName) && <span className="replay-action-text"> with {winnerHandText(w.handName)}</span>}
+                <span className="replay-action-amount">{w.amount.toLocaleString('en-US')}</span>
+                {w.handName && <span className="replay-action-text"><HandWords text={withHand(w.handName)} /></span>}
               </span>
             ))}
           </div>

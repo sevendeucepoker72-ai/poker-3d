@@ -96,11 +96,18 @@ export function sanitizeTableState(state) {
   return out;
 }
 
-/** A hand-history record with safe player / winner names. */
+/** Entries that are objects; the same list back when all are. */
+const rowsOnly = (v) => (Array.isArray(v) && v.some((x) => !x || typeof x !== 'object') ? v.filter((x) => x && typeof x === 'object') : v);
+
+/**
+ * A hand-history record with safe player / winner names. 2026-12-27: and
+ * without empty rows - one null among a stored hand's players took the whole
+ * table screen down (PokerTable2D reads every row of the last hands).
+ */
 export function sanitizeHandHistory(history) {
   if (!history || typeof history !== 'object') return history;
-  const players = fixList(history.players, NAMED_FIELDS);
-  const winners = fixList(history.winners, NAMED_FIELDS);
+  const players = fixList(rowsOnly(history.players), NAMED_FIELDS);
+  const winners = fixList(rowsOnly(history.winners), NAMED_FIELDS);
   if (players === history.players && winners === history.winners) return history;
   return { ...history, players, winners };
 }

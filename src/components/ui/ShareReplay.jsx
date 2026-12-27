@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { buildReplaySteps, winnerHandText } from '../../utils/handLog';
+import { replayShareParam } from '../../utils/replayPayload';
 import './ShareReplay.css';
 
 const SUIT_SYM = ['♥','♦','♣','♠'];
@@ -37,8 +38,11 @@ function buildSteps(history) {
 // and HandReplayViewer's producer. Without it, btoa throws on any non-Latin1
 // char (em-dash, accented/emoji player name) and the shared link silently
 // failed to open.
+// 2026-12-27: the same cleaned hand as the Last Hand screen's Share Hand. This
+// sent the RAW record: his own folded cards (viewerHoleCards) and everybody's
+// account id rode along in the link.
 export function encodeReplay(history) {
-  try { return btoa(encodeURIComponent(JSON.stringify(history))); } catch { return ''; }
+  try { return replayShareParam(history); } catch { return ''; }
 }
 
 export function decodeReplay(encoded) {

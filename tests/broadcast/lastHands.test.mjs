@@ -312,7 +312,7 @@ test('streets: players who fold one after the other share a line; a run-out says
   const lines = L.streetsOf(entryOf(r))[0].lines.map((l) => `${l.who}: ${l.text}`);
   assert.ok(lines.includes('Riley K. and Drew L.: Fold'), lines.join(' | '));
   assert.ok(lines.includes('You: Fold'));
-  assert.ok(lines.includes('Morgan T.: Gets 200 back'));
+  assert.ok(lines.includes('Morgan T.: Got 200 back'));
   const r2 = sidePots();
   r2.actionLog = r2.actionLog.slice(0, 6); // everyone in before the flop
   const run = L.streetsOf(entryOf(r2));
@@ -321,12 +321,12 @@ test('streets: players who fold one after the other share a line; a run-out says
 });
 
 test('streets: the ending says who took what', () => {
-  assert.deepEqual(L.endingLines(entryOf(won())), [{ who: 'You', me: true, text: 'took 2,250 with Three of a Kind' }]);
+  assert.deepEqual(L.endingLines(entryOf(won())), [{ seat: 0, who: 'You', me: true, text: 'took 2,250 with Three of a Kind' }]);
   assert.deepEqual(L.endingLines(entryOf(sidePots())).map((l) => `${l.who} ${l.text}`), ['Riley K. took 3,000 with a Flush', 'Morgan T. took 2,000 with Two Pair']);
 });
 
 test('action words (utils/handLog plainActionText)', () => {
-  const words = { folded: 'Fold', checked: 'Check', 'called 400': 'Call 400', 'bet 500': 'Bet 500', 'raised to 1200': 'Raise to 1,200', 'went all-in for 900': 'All-in for 900', 'uncalled bet (300) returned': 'Gets 300 back', 'posted SB 50': 'Small blind 50', 'posted BB 100': 'Big blind 100', 'posted dead blind 100': 'Missed blind 100', 'posted ante 25': 'Ante 25' };
+  const words = { folded: 'Fold', checked: 'Check', 'called 400': 'Call 400', 'bet 500': 'Bet 500', 'raised to 1200': 'Raise to 1,200', 'went all-in for 900': 'All-in for 900', 'uncalled bet (300) returned': 'Got 300 back', 'posted SB 50': 'Small blind 50', 'posted BB 100': 'Big blind 100', 'posted dead blind 100': 'Missed blind 100', 'posted ante 25': 'Ante 25' };
   for (const [raw, say] of Object.entries(words)) assert.equal(H.plainActionText(raw), say);
   assert.equal(H.plainActionText('called 400', true), 'Call 400, all-in');
   assert.equal(H.plainActionText('something new 7'), 'Something new 7', 'never dropped');

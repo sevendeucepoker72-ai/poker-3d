@@ -12,7 +12,11 @@
    (.lasth.lasth.lasth: over the skin's own .replay-btn / .replay-close rules,
    AppPrecisionStates.css section 10, which now dress "Play it back" only.) */
 
-.lasth-root { display: contents; }
+/* (text-size-adjust: an iPhone held sideways must not blow the small print up) */
+.lasth-root { display: contents; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.lasth-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.lasth-panel--none { align-items: center; justify-content: center; gap: 18px; padding: 24px; }
+.lasth-none { margin: 0; max-width: 320px; font-size: 18px; text-align: center; }
 
 .lasth {
   --lh-pad: 12px;
@@ -25,7 +29,7 @@
   --lh-quiet: #8fb0d2;
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 9200; /* on <body>: over the table tabs and the app banner, under the connection notice and the tournament notices */
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -114,6 +118,7 @@
   font: 800 19px/1.1 'Exo 2', 'Segoe UI', system-ui, sans-serif;
 }
 .lasth-turn__text { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.lasth-turn--else .lasth-turn__text { white-space: normal; font-size: 16px; }
 .lasth-turn__secs {
   display: inline-block;
   min-width: 46px;
@@ -183,7 +188,10 @@
 }
 .lasth-chip__n { min-height: 14px; font-size: 12px; font-weight: 700; line-height: 14px; }
 .lasth-chip__cards { display: flex; gap: 3px; }
-.lasth-chip__cards--many .lh-card + .lh-card { margin-left: -13px; }
+/* four to seven cards: a fan, each card's rank and suit at its open left edge */
+.lasth-chip__cards--many .lh-card { align-items: flex-start; padding-left: 2px; }
+.lasth-chip__cards--many .lh-card__rank { letter-spacing: -0.12em; }
+.lasth-chip__cards--many .lh-card + .lh-card { margin-left: -12px; }
 .lasth-chip__amt { font-size: 13px; font-weight: 800; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lasth-chip--win .lasth-chip__amt { color: var(--lh-gold); }
 .lasth-chip--loss .lasth-chip__amt { color: #a8d0ff; }
@@ -248,7 +256,10 @@
 .lasth-result, .lasth-story { touch-action: pan-y; }
 .lasth-line-box { text-align: center; }
 .lasth-headline { font: italic 900 32px/1.1 'Exo 2', 'Segoe UI', system-ui, sans-serif; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.lasth-detail { margin-top: 3px; color: var(--lh-soft); font-size: 15px; font-weight: 600; }
+.lasth-detail { margin-top: 3px; color: var(--lh-soft); font-size: 15px; font-weight: 600; text-wrap: balance; }
+.lasth-detail > span { display: inline-block; }
+/* (Stud and draw hands have no board between the line and the players) */
+.lasth-line-box + .lasth-rows { margin-top: 12px; }
 .lasth-tone--win .lasth-headline { color: var(--lh-gold); }
 .lasth-tone--loss .lasth-headline { color: #a8d0ff; }
 .lasth-tone--fold .lasth-headline, .lasth-tone--even .lasth-headline { color: #d5e6f8; }
@@ -269,7 +280,12 @@
   background: linear-gradient(180deg, rgba(30, 63, 100, 0.4), rgba(2, 24, 52, 0.8));
 }
 .lasth-row__cards { display: flex; flex: 0 0 auto; gap: 4px; }
-.lasth-row--many .lasth-row__cards .lh-card + .lh-card { margin-left: -21px; }
+/* Omaha: four whole cards beside the name; five to seven cards: a line of their own under it */
+.lasth-row--many .lasth-row__cards { gap: 3px; }
+.lasth-rows .lasth-row--many .lh-card--md { --lh-cw: 32px; }
+.lasth-row--wide { flex-wrap: wrap; gap: 7px 11px; }
+.lasth-row--wide .lasth-row__cards { flex: 1 0 100%; order: 3; gap: 5px; }
+.lasth-rows .lasth-row--wide .lh-card--md { --lh-cw: min(40px, calc((100vw - 80px) / 7)); }
 .lasth-row__text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
 .lasth-row__name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; font-size: 17px; font-weight: 700; }
 .lasth-row__who { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
@@ -291,6 +307,7 @@
 .lasth-pot__who { text-align: right; font-weight: 700; }
 
 .lasth-quiet { margin: 9px 2px 0; color: var(--lh-quiet); font-size: 14px; line-height: 1.4; }
+.lasth-nobreak { white-space: nowrap; }
 .lasth-quiet__k { margin-right: 4px; color: var(--lh-soft); font-weight: 800; }
 .lasth-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 9px 2px 0; color: var(--lh-quiet); font-size: 13px; }
 
@@ -376,7 +393,8 @@
   .lasth-rows .lh-card--md { --lh-cw: 33px; }
   .lasth-row { margin-bottom: 5px; padding: 3px 11px 3px 5px; border-radius: 11px; }
   .lasth-row--won { padding: 2px 10px 2px 4px; }
-  .lasth-row--many .lasth-row__cards .lh-card + .lh-card { margin-left: -16px; }
+  .lasth-rows .lasth-row--many .lh-card--md { --lh-cw: 30px; }
+  .lasth-rows .lasth-row--wide .lh-card--md { --lh-cw: 33px; }
   .lasth-row__text { gap: 0; }
   .lasth-row__name { font-size: 16px; }
   .lasth-row__note, .lasth-row__note--hand { font-size: 14px; }
@@ -411,6 +429,7 @@
   .lasth-detail { font-size: 16px; }
   .lasth-board { gap: 9px; margin: 16px 0; }
   .lasth-rows .lh-card--md { --lh-cw: 46px; }
+  .lasth-rows .lasth-row--many .lh-card--md { --lh-cw: 42px; }
   .lasth-foot { justify-content: center; padding: 12px var(--lh-pad) 14px; }
   .lasth.lasth.lasth .lasth-foot > button { max-width: 260px; }
 }
@@ -425,6 +444,7 @@
    sheet's rules (HandReplayViewer.css, AppPrecisionStates.css 10 and 18). ── */
 .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps {
   --lh-board: min(64px, calc((100vw - 56px) / 5));
+  z-index: 9200;
   background: linear-gradient(180deg, #06142c 0%, #030b1b 60%, #020814 100%);
   color: #e6eef9;
   font-family: 'Exo 2', 'Segoe UI', system-ui, sans-serif;
@@ -487,9 +507,38 @@
   transform: none;
 }
 .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-timeline-dot::before { content: ''; position: absolute; inset: -12px 0; }
-.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-timeline-dot.passed { background: #b98f2e; }
+.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-timeline-dot.passed { background: #4f8fcb; }
 .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-timeline-dot.current { background: #ffd24a; }
 .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-step-counter { color: #a9c6e6; font-size: 13px; }
+/* the keys: the same in the lobby, where the table's skin is not on the page
+   (they were flat grey there, and below the fold of a small phone) */
+.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps :is(.replay-btn, .replay-speed-btn) {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid rgba(120, 190, 255, 0.45);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1b3a61 0%, #0c2342 55%, #061730 100%);
+  color: #e6eef9;
+  font: 700 15px/1 'Exo 2', 'Segoe UI', system-ui, sans-serif;
+}
+.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps :is(.replay-btn, .replay-speed-btn).active { border-color: #ffd24a; color: #ffe9a8; }
+.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-btn:disabled { opacity: 0.4; }
+@media (max-width: 600px), (orientation: landscape) and (max-height: 500px) {
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps { --app-rc-h: calc(62px + env(safe-area-inset-bottom, 0px)); padding-bottom: 0; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-timeline { position: sticky; bottom: var(--app-rc-h); z-index: 2; box-sizing: border-box; width: 100%; margin-top: 8px; padding: 8px 12px 2px; border: 1px solid rgba(120, 190, 255, 0.3); border-bottom: 0; border-radius: 12px 12px 0 0; background: #050e20; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-controls { position: sticky; bottom: 0; z-index: 2; box-sizing: border-box; width: 100%; height: var(--app-rc-h); margin: 0; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); border: 1px solid rgba(120, 190, 255, 0.3); border-top: 0; background: #050e20; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps { --app-rc-h: calc(112px + env(safe-area-inset-bottom, 0px)); }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 44px 44px; gap: 8px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-controls > .replay-btn { min-width: 0; padding: 0 6px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-controls > .replay-speed-group { display: flex; grid-column: 1 / -1; justify-content: center; gap: 8px; }
+}
+/* upright, the keys stay at the foot whatever the step shows (they moved under his thumb) */
+@media (max-width: 899px) and (orientation: portrait) {
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps { justify-content: flex-start; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-stage { flex: 1 0 auto; }
+}
 
 @media (orientation: landscape) and (max-height: 500px), (min-width: 900px) {
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-stage { flex: 1 1 auto; flex-direction: row; align-items: flex-start; gap: 18px; }
@@ -501,6 +550,7 @@
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-steps-top { flex-wrap: nowrap; margin: 4px 0; }
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-timeline { z-index: 3; }
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-step-counter { position: absolute; top: 34px; left: 14px; margin: 0; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-controls { flex-wrap: nowrap; justify-content: center; }
   .replay-steps-top > .lasth-turn ~ .replay-title { display: none; }
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-center { gap: 4px; }
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-players { gap: 4px; }
@@ -508,7 +558,19 @@
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-player-cards .lh-card { --lh-cw: 27px; }
 }
 @media (min-width: 601px) and (max-width: 899px) and (min-height: 501px) {
-  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps { padding-right: 16px; padding-left: 16px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps { --lh-board: 92px; padding-right: 16px; padding-left: 16px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps > .replay-controls { margin-bottom: 18px; }
+  /* a tablet held upright: bigger players, so the page is not half empty */
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-stage { gap: 18px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-center { gap: 14px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-players { gap: 10px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-player-row { min-height: 84px; padding: 8px 14px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps :is(.replay-player-row.active, .replay-player-row.winner) { padding: 7px 13px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-player-name { font-size: 19px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-player-chips { font-size: 17px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps :is(.replay-player-hand-name, .replay-player-equity) { font-size: 15px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-player-cards { max-width: 178px; }
+  .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps .replay-player-cards .lh-card { --lh-cw: 40px; }
 }
 @media (max-width: 374px) {
   .replay-overlay--steps.replay-overlay--steps.replay-overlay--steps.replay-overlay--steps :is(.replay-title, .replay-steps-back) { font-size: 15px; }

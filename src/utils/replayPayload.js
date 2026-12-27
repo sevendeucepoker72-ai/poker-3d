@@ -190,7 +190,8 @@ export function replayShareParam(rec) {
   const slim = Array.isArray(clean.actionLog) && clean.actionLog.length > 0
     ? { ...clean, players: clean.players.map((p) => without(p, 'actions')), actionLog: clean.actionLog.map((a) => without(a, 'playerName')) }
     : clean;
-  return btoa(encodeURIComponent(JSON.stringify(slim)));
+  // ('~' is the one character left bare that can turn into a '+', which a link reads as a space)
+  return btoa(encodeURIComponent(JSON.stringify(slim)).replace(/~/g, '%7E'));
 }
 
 /**
