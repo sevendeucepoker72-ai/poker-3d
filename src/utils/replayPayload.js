@@ -123,11 +123,14 @@ export function sanitizeReplayHistory(raw) {
     ? raw.winners.slice(0, MAX_PLAYERS).filter(isPlainObject).map((w) => {
         const seatIndex = cleanInt(w.seatIndex, 0, 9);
         const handName = cleanText(w.handName, 40);
+        // 2026-12-27 - the winning five, only next to that player's shown cards
+        const bestFive = players.some((p) => p.seatIndex === seatIndex && p.holeCards) ? cleanCards(w.bestFive, 5) : [];
         return {
           seatIndex: seatIndex === null ? -1 : seatIndex,
           name: cleanText(w.name, 40) || (seatIndex === null ? 'Player' : `Seat ${seatIndex + 1}`),
           chipsWon: Math.max(0, cleanChips(w.chipsWon)),
           handName: handName || '',
+          ...(bestFive.length === 5 ? { bestFive } : {}),
         };
       })
     : [];
@@ -138,6 +141,12 @@ export function sanitizeReplayHistory(raw) {
         winners: Array.isArray(p.winners)
           ? p.winners.slice(0, MAX_PLAYERS).map((s) => cleanInt(s, 0, 9)).filter((s) => s !== null)
           : [],
+        // what each winner of this pot got (a split side pot)
+        ...(Array.isArray(p.winnerAmounts) ? {
+          winnerAmounts: p.winnerAmounts.slice(0, MAX_PLAYERS).filter(isPlainObject)
+            .map((w) => ({ seatIndex: cleanInt(w.seatIndex, 0, 9), amount: Math.max(0, cleanChips(w.amount)) }))
+            .filter((w) => w.seatIndex !== null),
+        } : {}),
       }))
     : [];
 
@@ -154,10 +163,35 @@ export function sanitizeReplayHistory(raw) {
     winners,
     pots,
   };
+  // 2026-12-27 (Last Hand rebuilt) - the hand's level, dealer button and time:
+  // optional, whole numbers in range only (an old link simply has none).
+  for (const [key, min, max] of [['smallBlind', 0, MAX_CHIPS], ['bigBlind', 1, MAX_CHIPS], ['ante', 0, MAX_CHIPS], ['buttonSeat', 0, 9], ['endedAt', 1, 8.64e15]]) {
+    if (raw[key] === null || raw[key] === undefined) continue;
+    const v = cleanInt(raw[key], min, max);
+    if (v !== null) history[key] = v;
+  }
   if (Array.isArray(raw.actionLog)) {
     history.actionLog = raw.actionLog.slice(0, MAX_ACTION_LOG).map(cleanFlatEntry).filter(Boolean);
   }
   return history;
+}
+
+const without = (obj, key) => { const out = { ...obj }; delete out[key]; return out; };
+/**
+ * The ?replay= value for a hand (Share Hand): the same payload the reader
+ * accepts, built from the CLEANED record, so a link never carries what the
+ * table did not see (the sharer's own folded cards, account ids) and stays
+ * short: each action once (the per-player lists repeat the log). Throws when
+ * the browser cannot encode it.
+ */
+export function replayShareParam(rec) {
+  const clean = sanitizeReplayHistory(rec);
+  if (!clean) throw new Error('not a hand');
+  const slim = Array.isArray(clean.actionLog) && clean.actionLog.length > 0
+    ? { ...clean, players: clean.players.map((p) => without(p, 'actions')), actionLog: clean.actionLog.map((a) => without(a, 'playerName')) }
+    : clean;
+  // ('~' is the one character left bare that can turn into a '+', which a link reads as a space)
+  return btoa(encodeURIComponent(JSON.stringify(slim)).replace(/~/g, '%7E'));
 }
 
 /**

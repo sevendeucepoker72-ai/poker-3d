@@ -1,106 +1,59 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { SUIT_INDEX_TO_SYMBOL, SUIT_INDEX_TO_COLOR, serverRankDisplay } from '../../utils/cardUtils';
-import { evaluateHandStrength } from '../../utils/handStrength';
-import { buildReplaySteps } from './replaySteps';
-import { winnerHandText, autoActionNote } from '../../utils/handLog';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { getReportConfig } from '../../services/reportPlayerService';
 import { replaySubjects, reportContextOf, replayReportWindowOpen } from '../../utils/reportPlayer';
+import { replayShareParam } from '../../utils/replayPayload';
+import { focusIntoDialog, restoreFocusTo, trapTabKey } from '../../utils/dialogFocus';
+import { keyAction, openView, positionOf, resultLine, soloEntry, swipeOf, titleOf, turnStart, turnStep, usable } from '../../utils/lastHands';
 import ReportPlayerSheet from '../ui/ReportPlayerSheet';
-import './HandReplayViewer.css';
+import HandReplaySteps from './HandReplaySteps';
+import { HandResult, HandStory, HandStrip } from './LastHandParts';
+import { useLastHands, useOwnTurn } from './useLastHands';
+import './LastHands.css';
 
 /*
- * Hand Replay Viewer
- * Reconstructs a step-by-step replay from the handHistory record.
- * Each "step" is one of: blinds posted, hole cards dealt, player action, community cards, showdown.
+ * The Last Hand screen (rebuilt 2026-12-27, owner: "the last hand feature
+ * needs to back atleast 5 hands and needs improved majorly").
+ *
+ * It opens on the RESULT of the hand it is given: what it did to his stack,
+ * the board, who won with what, his own cards; what happened street by street
+ * is on the same screen, and the step-by-step replay is behind "Play it back".
+ * His own hands are a strip to tap, with Older / Newer, a swipe and the arrow
+ * keys (useLastHands: the table's list and the lobby hand log as one).
+ *
+ *  - The open hand is held by its key (`<tableId>:<handNumber>`): a hand that
+ *    finishes meanwhile only joins the strip.
+ *  - It never costs him his turn: opened between hands it closes when his turn
+ *    starts; opened during his turn it shows the seconds left and the way back
+ *    (utils/lastHands turnStep). While it is open no key reaches the table's
+ *    fold / call / raise hotkeys; Escape closes it.
+ *  - `reportable` = the player's OWN replays (GameHUD, Lobby): the strip, his
+ *    result line and "Report a player in this hand". A shared link (App, no
+ *    sign-in) shows that one hand only, with nobody marked as "You".
+ *
+ * All of its facts come from utils/lastHands.js (pure, tests/broadcast/
+ * lastHands.test.mjs); nothing here reads a record itself.
  */
 
-// R2 (TABLEUI-16 / APPUI-16) — the steps come from the record's chronological
-// actionLog (replaySteps.js): the board shows on each street change and the pot
-// follows the real chip movements (it used to replay in seat order, reveal the
-// board after a share of actions and add up every number in the texts).
-function ReplayCard({ card }) {
-  if (!card) return null;
+/**
+ * "Your turn": the seconds left and the way back, above everything on the
+ * screen. A screen reader hears the words once, not a number every second.
+ */
+function TurnNotice({ seconds, timeoutMs, onBack, elsewhere = false, floating = false }) {
+  const total = Math.max(1, Math.round(timeoutMs / 1000));
+  const left = seconds === null ? 1 : Math.max(0, Math.min(1, seconds / total));
   return (
-    <span
-      className="replay-card"
-      style={{ color: SUIT_INDEX_TO_COLOR[card.suit] }}
-    >
-      {serverRankDisplay(card.rank)}{SUIT_INDEX_TO_SYMBOL[card.suit]}
-    </span>
+    <div className={`lasth-turn${floating ? ' lasth-turn--floating' : ''}${elsewhere ? ' lasth-turn--else' : ''}${seconds !== null && seconds <= 5 ? ' lasth-turn--low' : ''}`}>
+      <span className="lasth-turn__text">
+        <span role="alert">{elsewhere ? 'Your turn at another table' : 'Your turn'}</span>
+        {seconds !== null && <b className="lasth-turn__secs" aria-hidden="true">{seconds}</b>}
+      </span>
+      <button type="button" className="lasth-turn__back" onClick={onBack}>Back to the table</button>
+      <span className="lasth-turn__bar" aria-hidden="true"><span style={{ width: `${left * 100}%` }} /></span>
+    </div>
   );
 }
 
-function suitEmoji(suitIndex) {
-  const map = { 0: '\u2665\uFE0F', 1: '\u2666\uFE0F', 2: '\u2663\uFE0F', 3: '\u2660\uFE0F' };
-  return map[suitIndex] || '?';
-}
-
-function cardToText(card) {
-  if (!card) return '??';
-  return `${serverRankDisplay(card.rank)}${suitEmoji(card.suit)}`;
-}
-
-function generateHandSummary(history) {
-  if (!history) return '';
-  const lines = [];
-  lines.push(`\u2660 Hand #${history.handNumber}`);
-  lines.push('');
-
-  lines.push('Players:');
-  for (const p of history.players) {
-    const cards = p.holeCards && p.holeCards.length > 0
-      ? p.holeCards.map(cardToText).join(' ')
-      : '(hidden)';
-    lines.push(`  ${p.name} [${cards}] - ${p.startChips.toLocaleString()} chips`);
-  }
-  lines.push('');
-
-  if (history.communityCards && history.communityCards.length > 0) {
-    lines.push('Board: ' + history.communityCards.map(cardToText).join(' '));
-    lines.push('');
-  }
-
-  lines.push('Actions:');
-  // F3 — the chronological log (an action the turn clock took is marked);
-  // a record without one lists each player's actions as before.
-  const log = Array.isArray(history.actionLog) ? history.actionLog.filter((a) => a && typeof a.action === 'string') : [];
-  if (log.length > 0) {
-    const nameAt = (seat, fallback) => history.players.find((p) => p.seatIndex === seat)?.name || fallback || 'Player';
-    for (const a of log) lines.push(`  ${nameAt(a.seatIndex, a.playerName)}: ${a.action}${autoActionNote(a)}`);
-  } else {
-    for (const p of history.players) {
-      if (p.actions && p.actions.length > 0) {
-        for (const a of p.actions) {
-          if (typeof a === 'string') {
-            lines.push(`  ${p.name}: ${a}`);
-          }
-        }
-      }
-    }
-  }
-  lines.push('');
-
-  if (history.winners && history.winners.length > 0) {
-    lines.push('Winners:');
-    for (const w of history.winners) {
-      lines.push(`  \u2B50 ${w.name} wins ${(w.chipsWon || 0).toLocaleString()} chips${winnerHandText(w.handName) ? ` with ${winnerHandText(w.handName)}` : ''}`);
-    }
-  }
-
-  if (history.pots && history.pots.length > 0) {
-    lines.push('');
-    const potStr = history.pots.map((p, i) => `${i === 0 ? 'Main' : `Side ${i}`}: ${p.amount.toLocaleString()}`).join(' | ');
-    lines.push(`Pots: ${potStr}`);
-  }
-
-  return lines.join('\n');
-}
-
-// 2026-10-23 review fix-up (owner: "Turn all off") — `hideStrength`: opened
-// from a QUALIFIER table (GameHUD's helpToolsOff), a revealed hand shows only
-// its name on each street, never the hand-strength percent (the same metric
-// the live hand pill no longer shows there). Lobby / shared replays unchanged.
-//
 // 2026-12-11 (player discipline step 7, P7-SPEC.md section 7) - `reportable`
 // (default false): passed ONLY by the player's own replays (GameHUD, Lobby),
 // never by a shared replay link (App, no sign-in: that viewer was not
@@ -113,19 +66,16 @@ function generateHandSummary(history) {
 // entry is hidden once the record is known to be 7 days old or more, since
 // poker-server can no longer accept it (F03); closing the sheet puts focus
 // back on the report button (F23).
-export default function HandReplayViewer({ history, onClose, hideStrength = false, reportable = false }) {
-  const [currentStep, setCurrentStep] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+//
+// Share Hand and Report always work on the hand that is OPEN (`history`);
+// `onSheet` tells the screen that a report is being written.
+function HandTools({ history, reportable, onSheet }) {
   const [shareToast, setShareToast] = useState(false);
   const [reportConfig, setReportConfig] = useState(null);
   const [reportPicking, setReportPicking] = useState(false);
   const [reportTarget, setReportTarget] = useState(null); // { subject, context } snapshotted at the pick
   const [reportAskedAt, setReportAskedAt] = useState(null); // the clock when the config answer came (F03)
   const reportBtnRef = useRef(null);
-  const intervalRef = useRef(null);
-
-  const steps = useMemo(() => buildReplaySteps(history), [history]);
 
   useEffect(() => {
     if (!reportable) return undefined;
@@ -147,53 +97,22 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
     });
   }, [history]);
 
-  const step = steps[currentStep] || steps[0];
-
-  // Auto-play
-  useEffect(() => {
-    if (playing && currentStep < steps.length - 1) {
-      intervalRef.current = setTimeout(() => {
-        setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1));
-      }, 1500 / speed);
-    } else if (currentStep >= steps.length - 1) {
-      setPlaying(false);
-    }
-    return () => {
-      if (intervalRef.current) clearTimeout(intervalRef.current);
-    };
-  }, [playing, currentStep, speed, steps.length]);
-
-  const handlePlay = useCallback(() => {
-    if (currentStep >= steps.length - 1) {
-      setCurrentStep(0);
-    }
-    setPlaying(true);
-  }, [currentStep, steps.length]);
-
-  const handlePause = useCallback(() => setPlaying(false), []);
-  const handleStepForward = useCallback(() => {
-    setPlaying(false);
-    setCurrentStep((prev) => Math.min(prev + 1, steps.length - 1));
-  }, [steps.length]);
-  const handleStepBack = useCallback(() => {
-    setPlaying(false);
-    setCurrentStep((prev) => Math.max(prev - 1, 0));
-  }, []);
+  const sheetOpen = !!reportTarget;
+  useEffect(() => { onSheet(sheetOpen); }, [sheetOpen, onSheet]);
 
   const handleShareHand = useCallback(() => {
-    // Encode history as base64 URL parameter — viewable by anyone without login.
+    // The hand as a URL parameter (replayPayload.replayShareParam) — viewable by anyone without login.
     // Copy path: try async Clipboard API first, fall back to execCommand for
     // older browsers / HTTP origins / sandboxed iframes, and alert the user
     // with the URL if both paths fail (previously a silent .catch meant the
     // "Link copied!" toast lied — the user thought it copied but it hadn't).
     let url;
     try {
-      const encoded = btoa(encodeURIComponent(JSON.stringify(history)));
+      const encoded = replayShareParam(history);
       url = `${window.location.origin}${window.location.pathname}?replay=${encoded}`;
-    } catch (_) {
+    } catch {
       // Encoding failure — nothing to copy. Surface to user so they aren't
       // left with a false "Link copied!" toast.
-      // eslint-disable-next-line no-alert
       alert("Couldn't build share link — please try again.");
       return;
     }
@@ -220,7 +139,6 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
       setTimeout(() => setShareToast(false), 2500);
     };
     const onFailure = () => {
-      // eslint-disable-next-line no-alert
       alert("Couldn't copy — please copy manually: " + url);
     };
 
@@ -236,13 +154,9 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
     }
   }, [history]);
 
-  if (!history || steps.length === 0) return null;
-
-  const progressPct = steps.length > 1 ? (currentStep / (steps.length - 1)) * 100 : 0;
-
   return (
-    <div className="replay-overlay" role="dialog" aria-label={`Hand replay #${history.handNumber ?? ''}`}>
-      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap', marginBottom: '4px' }}>
+    <div className="lasth-tools">
+      <div className="lasth-tools__row">
         {showReport && (
           <button
             ref={reportBtnRef}
@@ -254,32 +168,15 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
             Report a player in this hand
           </button>
         )}
-        <button className="replay-btn" onClick={handleShareHand} style={{ position: 'relative' }}>
+        <button type="button" className="replay-btn lasth-share" onClick={handleShareHand}>
           Share Hand
-          {shareToast && (
-            <span style={{
-              position: 'absolute',
-              top: '-28px',
-              left: '50%',
-              transform: 'translateX(-50%)',
-              background: 'rgba(74, 222, 128, 0.9)',
-              color: '#0a1a0a',
-              padding: '3px 10px',
-              borderRadius: '4px',
-              fontSize: '0.7rem',
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-              animation: 'card-deal-in 0.2s ease-out',
-            }}>
-              Link copied!
-            </span>
-          )}
+          {shareToast && <span className="lasth-toast" role="status">Link copied</span>}
         </button>
-        <button className="replay-close" onClick={onClose}>Close</button>
       </div>
 
       {showReport && reportPicking && (
         <div
+          ref={showWhole}
           className="replay-report-picker"
           role="group"
           aria-label="Report a player"
@@ -315,159 +212,146 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
           returnFocusRef={reportBtnRef}
         />
       )}
-
-      <div className="replay-title">Hand Replay #{history.handNumber}</div>
-
-      <div className="replay-stage">
-        {/* Left: Player list */}
-        <div className="replay-players">
-          {step.playerStates.map((p) => {
-            const isActive = p.seatIndex === step.activeSeat;
-            const isWinner = step.winners && step.winners.some((w) => w.seatIndex === p.seatIndex);
-            return (
-              <div
-                key={p.seatIndex}
-                className={`replay-player-row ${isActive ? 'active' : ''} ${p.folded ? 'folded' : ''} ${isWinner ? 'winner' : ''}`}
-              >
-                <span className="replay-player-name">
-                  {isWinner ? '\u2605 ' : ''}{p.name}
-                </span>
-                <div className="replay-player-cards">
-                  {p.revealed && p.holeCards && p.holeCards.map((c, i) => (
-                    <ReplayCard key={i} card={c} />
-                  ))}
-                  {/* Sit & Go fix-all F20 — a mucked losing hand reads "Mucked", never cards. */}
-                  {!p.revealed && !p.folded && p.mucked && (
-                    <span className="replay-card replay-mucked" style={{ color: '#93c5fd' }}>Mucked</span>
-                  )}
-                  {!p.revealed && !p.folded && !p.mucked && (
-                    <>
-                      <span className="replay-card" style={{ color: '#555' }}>??</span>
-                      <span className="replay-card" style={{ color: '#555' }}>??</span>
-                    </>
-                  )}
-                </div>
-                {/* R3 (TABLEUI-6, contract H1) — a hand name only next to its shown cards. */}
-                {p.handName && p.revealed && p.holeCards && step.type === 'showdown' && (
-                  <span className="replay-player-hand-name">{p.handName}</span>
-                )}
-                {/* Hand equity at current street */}
-                {p.revealed && p.holeCards && step.communityCards.length >= 3 && !p.folded && (() => {
-                  // 2026-07-05 audit P2 fix: pass the replayed hand's variant so an
-                  // Omaha replay uses the must-use-exactly-2 rule, not Hold'em any-5.
-                  const hs = evaluateHandStrength(p.holeCards, step.communityCards, { variant: history.variant });
-                  if (!hs) return null;
-                  if (hideStrength) {
-                    return (
-                      <span className="replay-player-equity replay-player-equity--plain">
-                        {hs.name}
-                      </span>
-                    );
-                  }
-                  const pct = Math.round(hs.strength * 100);
-                  const color = pct >= 60 ? '#4ADE80' : pct >= 30 ? '#FBBF24' : '#F59E0B';
-                  return (
-                    <span className="replay-player-equity" style={{ color }}>
-                      {pct}% {hs.name}
-                    </span>
-                  );
-                })()}
-                <span className="replay-player-chips">{(p.chips || 0).toLocaleString()}</span>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Center: Community cards, pot, action */}
-        <div className="replay-center">
-          <div className="replay-phase-label">{step.phase}</div>
-
-          <div className="replay-community-cards">
-            {step.communityCards.map((c, i) => (
-              <ReplayCard key={i} card={c} />
-            ))}
-            {step.communityCards.length === 0 && (
-              <span style={{ color: '#444', fontSize: '0.85rem' }}>No community cards yet</span>
-            )}
-          </div>
-
-          <div className="replay-pot">Pot: {(step.pot || 0).toLocaleString()}</div>
-
-          <div className="replay-action-display">
-            {step.type === 'setup' && <span className="replay-action-text">Dealer is shuffling...</span>}
-            {step.type === 'antes' && <span className="replay-action-text">Antes posted</span>}
-            {step.type === 'street' && <span className="replay-action-text">{step.label}</span>}
-            {step.type === 'blinds' && <span className="replay-action-text">{step.label}</span>}
-            {step.type === 'deal' && <span className="replay-action-text">Cards dealt to all players</span>}
-            {step.type === 'community' && <span className="replay-action-text">{step.label}</span>}
-            {step.type === 'action' && (
-              <>
-                <span className="replay-action-player">
-                  {step.playerStates.find((p) => p.seatIndex === step.activeSeat)?.name || 'Player'}
-                </span>
-                <span className="replay-action-text">
-                  {step.playerStates.find((p) => p.seatIndex === step.activeSeat)?.currentAction || ''}
-                  {/* F3 — an action the turn clock took: '(timed out)' / '(away)'. */}
-                  {autoActionNote(step)}
-                </span>
-              </>
-            )}
-            {step.type === 'showdown' && step.winners && step.winners.map((w, i) => (
-              <span key={i}>
-                <span className="replay-action-player">{w.name}</span>
-                <span className="replay-action-text"> wins </span>
-                <span className="replay-action-amount">+{(w.chipsWon || 0).toLocaleString()}</span>
-                {/* C1 — no 'with Won by fold' for an uncontested pot. */}
-                {winnerHandText(w.handName) && <span className="replay-action-text"> with {winnerHandText(w.handName)}</span>}
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Timeline */}
-      <div className="replay-timeline">
-        <div className="replay-timeline-bar">
-          <div className="replay-timeline-progress" style={{ width: `${progressPct}%` }} />
-        </div>
-        <div className="replay-timeline-dots">
-          {steps.map((_, i) => (
-            <div
-              key={i}
-              className={`replay-timeline-dot ${i < currentStep ? 'passed' : ''} ${i === currentStep ? 'current' : ''}`}
-              onClick={() => { setPlaying(false); setCurrentStep(i); }}
-            />
-          ))}
-        </div>
-        <div className="replay-step-counter">Step {currentStep + 1} / {steps.length}</div>
-      </div>
-
-      {/* Controls */}
-      <div className="replay-controls">
-        <button className="replay-btn" onClick={handleStepBack} disabled={currentStep === 0}>
-          &laquo; Back
-        </button>
-        {playing ? (
-          <button className="replay-btn active" onClick={handlePause}>Pause</button>
-        ) : (
-          <button className="replay-btn" onClick={handlePlay}>Play</button>
-        )}
-        <button className="replay-btn" onClick={handleStepForward} disabled={currentStep >= steps.length - 1}>
-          Next &raquo;
-        </button>
-
-        <div className="replay-speed-group">
-          {[1, 2, 4].map((s) => (
-            <button
-              key={s}
-              className={`replay-speed-btn ${speed === s ? 'active' : ''}`}
-              onClick={() => setSpeed(s)}
-            >
-              {s}x
-            </button>
-          ))}
-        </div>
-      </div>
     </div>
   );
+}
+
+/** The names to pick from open under the button: scrolled into sight. */
+function showWhole(el) {
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+}
+
+export default function HandReplayViewer({ history, onClose, hideStrength = false, reportable = false }) {
+  const { entries, myName } = useLastHands(reportable);
+  // The hand he is reading: an entry of the list, held by its key.
+  const [open, setOpen] = useState(() => soloEntry(history, myName, { shared: !reportable }));
+  const view = useMemo(() => openView(entries, open), [entries, open]);
+  const { entry, items, older, newer } = view;
+  // Hands that finished while the screen was open and he has not looked at.
+  const [known, setKnown] = useState(() => entries.map((e) => e.key));
+  const newKeys = useMemo(() => entries.filter((e) => e.own && !known.includes(e.key)).map((e) => e.key), [entries, known]);
+  const [openedAt] = useState(() => Date.now());
+
+  const [replaying, setReplaying] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const bodyRef = useRef(null);
+  const screenRef = useRef(null);
+  const stepKeys = useRef(null);
+
+  const go = useCallback((e) => {
+    if (!e) return;
+    setOpen(e);
+    setKnown((k) => (k.includes(e.key) ? k : [...k, e.key]));
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, []);
+
+  // ── His turn comes first ──
+  const turn = useOwnTurn(reportable);
+  const { mine: myTurn, startedAt: turnStartedAt } = turn;
+  const turnState = useRef(turnStart(turn));
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    const next = turnStep(turnState.current, { mine: myTurn, startedAt: turnStartedAt }, sheetOpen);
+    turnState.current = next;
+    if (next.action === 'close') closeRef.current();
+  }, [myTurn, turnStartedAt, sheetOpen]);
+
+  // ── Keyboard: none of it reaches the table's hotkeys ──
+  // (a window listener in the CAPTURE phase, like the report sheet's; while
+  // that sheet is open its own guard has the keys)
+  const keyState = useRef({});
+  useLayoutEffect(() => { keyState.current = { sheetOpen, replaying, older, newer, go, myTurn }; });
+  useEffect(() => {
+    const onKey = (e) => {
+      const s = keyState.current;
+      if (s.sheetOpen) return;
+      const what = keyAction(e, { replaying: s.replaying });
+      e.stopPropagation();
+      if (what === 'tab') { trapTabKey(e, screenRef.current, document.activeElement); return; }
+      if (what === 'pass' || what === 'hold') return;
+      e.preventDefault();
+      if (what === 'escape') { if (s.replaying && !s.myTurn) setReplaying(false); else closeRef.current(); }
+      else if (what === 'older') s.go(s.older);
+      else if (what === 'newer') s.go(s.newer);
+      else if (stepKeys.current) stepKeys.current[what]();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  // Focus moves in on open and back to the button that opened it on close.
+  const [opener] = useState(() => (typeof document !== 'undefined' ? document.activeElement : null));
+  useEffect(() => { focusIntoDialog(screenRef.current, document.activeElement); }, [replaying]);
+  useEffect(() => () => { restoreFocusTo(opener, document); }, [opener]);
+
+  // ── Swipe: to the right = the older hand, to the left = the newer one ──
+  const touch = useRef(null);
+  const onTouchStart = (e) => {
+    touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  };
+  const onTouchEnd = (e) => {
+    const from = touch.current;
+    touch.current = null;
+    if (!from || !e.changedTouches.length) return;
+    const dir = swipeOf(e.changedTouches[0].clientX - from.x, e.changedTouches[0].clientY - from.y);
+    if (dir) go(dir === 'older' ? older : newer);
+  };
+
+  // a stored hand with nothing in it: say so (it used to draw nothing while the
+  // screen was "open" and held every key)
+  if (!entry || !usable(entry.rec)) {
+    return createPortal(
+      <div className="lasth-root" ref={screenRef}>
+        <div className="lasth" role="dialog" aria-modal="true" aria-label="Last hand">
+          <div className="lasth-panel lasth-panel--none">
+            <p className="lasth-none">This hand was not saved, so there is nothing to show.</p>
+            <button type="button" className="lasth-play" onClick={onClose}>Close</button>
+          </div>
+        </div>
+      </div>, document.body);
+  }
+
+  const notice = myTurn ? <TurnNotice seconds={turn.seconds} timeoutMs={turn.timeoutMs} elsewhere={turn.elsewhere} onBack={onClose} /> : null;
+  const position = positionOf(entry);
+  const hasList = items.length > 1;
+
+  // On <body>, not inside the table: there the table tabs of a second table and
+  // the app banner were drawn over the title and the Close button.
+  if (replaying) {
+    return createPortal(
+      <div className="lasth-root" ref={screenRef}>
+        <HandReplaySteps key={entry.key} history={entry.rec} onClose={() => setReplaying(false)} hideStrength={hideStrength} keysRef={stepKeys} notice={notice} />
+      </div>, document.body);
+  }
+
+  return createPortal(
+    <div className="lasth-root" ref={screenRef}>
+      <div className="lasth" role="dialog" aria-modal="true" aria-label={titleOf(entry)} data-feature="last-hands-v2">
+        <div className={`lasth-panel${notice ? ' lasth-panel--turn' : ''}`}>
+          {/* what a screen reader says when another hand is picked */}
+          <span className="lasth-sr" aria-live="polite">{`${titleOf(entry)}. ${resultLine(entry).headline}`}</span>
+          <header className="lasth-top">
+            <h2 className="lasth-title">
+              {titleOf(entry)}
+              {position && <span className="lasth-pos">{position}</span>}
+            </h2>
+            <button className="replay-close" onClick={onClose}>Close</button>
+          </header>
+          {notice}
+          {hasList && <HandStrip items={items} openKey={entry.key} newKeys={newKeys} onPick={go} />}
+          <div className="lasth-body" ref={bodyRef} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+            <HandResult key={`r${entry.key}`} entry={entry} now={openedAt} />
+            <HandStory key={`s${entry.key}`} entry={entry} />
+            <HandTools key={entry.key} history={entry.rec} reportable={reportable} onSheet={setSheetOpen} />
+          </div>
+          <footer className="lasth-foot">
+            {hasList && <button type="button" className="lasth-nav" disabled={!older} onClick={() => go(older)}><span aria-hidden="true">&lsaquo;</span> Older</button>}
+            <button type="button" className="lasth-play" onClick={() => setReplaying(true)}>Play it back</button>
+            {hasList && <button type="button" className={`lasth-nav${newKeys.length ? ' lasth-nav--new' : ''}`} disabled={!newer} onClick={() => go(newer)}>Newer <span aria-hidden="true">&rsaquo;</span></button>}
+          </footer>
+        </div>
+      </div>
+      {/* a report is being written when his turn starts: said above the sheet, nothing he typed is lost */}
+      {sheetOpen && myTurn && createPortal(<TurnNotice seconds={turn.seconds} timeoutMs={turn.timeoutMs} elsewhere={turn.elsewhere} onBack={onClose} floating />, document.body)}
+    </div>, document.body);
 }

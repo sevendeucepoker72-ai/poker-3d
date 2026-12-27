@@ -53,7 +53,7 @@ import PostHandAnalysis from './PostHandAnalysis';
 import { recordHandStats, getOpponentStats } from '../../utils/opponentTracker';
 import { playerKeyOf } from '../../utils/playerKeys';
 // Sit & Go fix-all C5 — his own last hand (the bust hand) after a bust.
-import { lastOwnHandOf } from '../../utils/handLog';
+import { handToOpen } from '../../utils/lastHands';
 // Sit & Go fix-all F7 — a paid bust's place + prize line.
 import { bustBannerPrizeLine, tournamentResultFrom } from '../../utils/tournamentFinish';
 // Platform sweep 2026-12-22 (p3d-bust-banner-ordinal) — the bust banner's place.
@@ -128,6 +128,8 @@ import OverlayBoundary from '../ui/OverlayBoundary';
 // cached a bad chunk reference. It's small enough to bundle with GameHUD
 // directly, and it's the single most-used overlay.
 import HandReplayViewer from '../replay/HandReplayViewer';
+import LastHandButton from '../replay/LastHandButton';
+import { useLastHands } from '../replay/useLastHands';
 
 // ─── Lazy-loaded overlays — only downloaded when first opened ─────────────────
 const HotkeySettings    = lazy(() => import('../ui/HotkeySettings'));
@@ -469,9 +471,19 @@ export default function GameHUD() {
 
   // Replay viewer state
   const [showReplay, setShowReplay] = useState(false);
-  // Sit & Go fix-all C5 — the record the replay opens (null = the latest);
-  // a busted player opens HIS last hand (the bust hand), not the table's latest.
+  // Sit & Go fix-all C5 — the record the Last Hand screen opens on: HIS newest
+  // hand (after a bust the bust hand, never the table's latest). 2026-12-27:
+  // from his whole list (useLastHands: this table's hands and the lobby hand
+  // log), so it is still there after Back to Lobby, a table move, a reconnect.
   const [replayRecord, setReplayRecord] = useState(null);
+  const { entries: lastHands } = useLastHands();
+  const lastHandToOpen = useMemo(() => handToOpen(lastHands), [lastHands]);
+  const openLastHand = () => {
+    if (!lastHandToOpen) return;
+    setReplayRecord(lastHandToOpen.rec);
+    setShowReplay(true);
+  };
+  const closeReplay = useCallback(() => { setShowReplay(false); setReplayRecord(null); }, []);
 
   // Auto-action state (pre-select before your turn)
   const [autoAction, setAutoAction] = useState(null); // 'fold' | 'check' | 'call' | 'callAny' | null
@@ -3224,6 +3236,9 @@ export default function GameHUD() {
   //     keyboard triggering fold/call by coincidence. (Re-uses the
   //     isTouchDevice flag declared earlier in the component.)
   const handleKeyDown = useCallback((e) => {
+    // The Last Hand screen is over the table: no hotkey plays behind it (its own
+    // window guard already stops every key; this is the second lock).
+    if (showReplay) return;
     // #3: Escape always closes an open raise slider or all-in confirm first.
     if (e.key === 'Escape') {
       if (showRaiseSlider) {
@@ -3316,7 +3331,7 @@ export default function GameHUD() {
       seen.add(k);
       if (key === k) { fn(); return; }
     }
-  }, [isMyTurn, handleAction, requestFold, callAmount, raiseAmount, hotkeys, showRaiseSlider, showAllInConfirm, isTouchDevice, minRaiseTotal, raiseControlsOk, snapRaiseToStep, isAof, aofFreeCheck, allInMode, addToast]);
+  }, [showReplay, isMyTurn, handleAction, requestFold, callAmount, raiseAmount, hotkeys, showRaiseSlider, showAllInConfirm, isTouchDevice, minRaiseTotal, raiseControlsOk, snapRaiseToStep, isAof, aofFreeCheck, allInMode, addToast]);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
@@ -3652,7 +3667,15 @@ export default function GameHUD() {
   // tableBack): it used to switch screens only, leaving the seat dealt in.
   const backToLobbyRef = useRef(handleBackToLobby);
   useEffect(() => { backToLobbyRef.current = handleBackToLobby; }, [handleBackToLobby]);
-  useEffect(() => setTableBackHandler(() => backToLobbyRef.current()), []);
+  // 2026-12-27 — with the Last Hand screen open, Back closes that screen (it
+  // asked "leave the tournament?" underneath it).
+  const closeReplayRef = useRef(null);
+  useEffect(() => { closeReplayRef.current = showReplay ? closeReplay : null; }, [showReplay, closeReplay]);
+  useEffect(() => setTableBackHandler(() => {
+    if (!closeReplayRef.current) return backToLobbyRef.current();
+    closeReplayRef.current();
+    return 'stayed';
+  }), []);
 
   // S2 — the player confirmed leaving his LIVE tournament seat: the lobby
   // remembers it ("Return to tournament"), then the socket leaves the table
@@ -3711,8 +3734,6 @@ export default function GameHUD() {
   const sitOutLimitLine = onTournamentSeat ? sitOutLimitSentence(gameState?.mySitOutLimit, serverNow()) : '';
   const isShowdown = phase === 'Showdown';
   const lastHandHistory = handHistories.length > 0 ? handHistories[handHistories.length - 1] : null;
-  // Sit & Go fix-all C5 — his own newest hand (pure, probed: utils/handLog).
-  const ownLastHand = useMemo(() => lastOwnHandOf(handHistories), [handHistories]);
   const winnerSeatSet = handResult ? new Set((handResult.winners ?? []).map((w) => w.seatIndex)) : new Set();
 
   // Normalize the in-memory hand-history buffer into the shape SessionRecap's
@@ -4207,15 +4228,10 @@ export default function GameHUD() {
                 <button className="options-action-btn" onClick={() => { setShowAchievements(true); setShowOptions(false); }}>
                   🏆 Achievements
                 </button>
-                {/* R2 (APPUI-16) — the replay's way in on a phone (the Last Hand
-                    rail button is hidden on touch screens). */}
-                {lastHandHistory && (
-                  <button className="options-action-btn options-last-hand" onClick={() => {
-                    // C5 — while spectating, his own last hand (the bust hand).
-                    setReplayRecord(isSpectating ? ownLastHand : null);
-                    setShowReplay(true);
-                    setShowOptions(false);
-                  }}>
+                {/* R2 (APPUI-16) — the Last Hand screen from the menu (a phone also
+                    has the button beside the chat bubble: LastHandButton). */}
+                {lastHandToOpen && (
+                  <button className="options-action-btn options-last-hand" onClick={() => { openLastHand(); setShowOptions(false); }}>
                     🃏 Last hand replay
                   </button>
                 )}
@@ -5015,10 +5031,10 @@ export default function GameHUD() {
                 <div style={{ fontWeight: 700 }}>Spectating</div>
                 {/* Sit & Go fix-all C5 — his own last hand (the bust hand) stays
                     one tap away while he watches. */}
-                {ownLastHand && (
+                {lastHandToOpen?.own && (
                   <button
                     className="spectator-last-hand-btn"
-                    onClick={() => { setReplayRecord(ownLastHand); setShowReplay(true); }}
+                    onClick={openLastHand}
                     style={{
                       marginTop: 4, padding: '4px 10px', borderRadius: 8, background: 'rgba(96,165,250,0.15)',
                       border: '1px solid rgba(96,165,250,0.5)', color: '#ffd24a', cursor: 'pointer', fontWeight: 600, fontSize: '0.75rem',
@@ -5864,10 +5880,11 @@ export default function GameHUD() {
       {!isSpectating && (
         <>
           <div className="right-rail-btns">
-            {lastHandHistory && (
-              <button className="rail-btn" onClick={() => setShowReplay(true)}>🃏 Last Hand</button>
+            {lastHandToOpen && (
+              <button className="rail-btn" onClick={openLastHand}>🃏 Last Hand</button>
             )}
           </div>
+          {lastHandToOpen && <LastHandButton onOpen={openLastHand} />}
           <div className="left-rail-btns">
             <div className="rail-btn-wrap"><EmoteWheel disabled={isSpectating} /></div>
           </div>
@@ -6040,12 +6057,12 @@ export default function GameHUD() {
 
       {/* Replay viewer overlay — wrapped so a chunk-load failure doesn't
           blank the whole HUD. OverlayBoundary falls back to a small toast. */}
-      <OverlayBoundary name="Hand Replay" onClose={() => { setShowReplay(false); setReplayRecord(null); }}>
+      <OverlayBoundary name="Hand Replay" onClose={closeReplay}>
         <Suspense fallback={null}>
           {/* 2026-10-23 review fix-up: while a qualifier table is open the
               replay shows a revealed hand's name only, no strength percent. */}
-          {showReplay && (replayRecord || lastHandHistory) && (
-            <HandReplayViewer history={replayRecord || lastHandHistory} onClose={() => { setShowReplay(false); setReplayRecord(null); }} hideStrength={helpToolsOff || qualifierTableOpen} reportable />
+          {showReplay && replayRecord && (
+            <HandReplayViewer history={replayRecord} onClose={closeReplay} hideStrength={helpToolsOff || qualifierTableOpen} reportable />
           )}
         </Suspense>
       </OverlayBoundary>
@@ -6379,9 +6396,9 @@ export default function GameHUD() {
             setShowPostHandCoach(true);
           }}
           onViewReplay={() => {
-            if (!lastHandHistory) return;
+            if (!lastHandToOpen) return;
             setShowSessionRecap(false);
-            setShowReplay(true);
+            openLastHand();
           }}
         />
         {!helpToolsOff && (

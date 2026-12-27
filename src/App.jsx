@@ -232,7 +232,7 @@ import MultiTableTabs from './components/game/MultiTableTabs';
 // per-hand state keys are cleared when a delta starts a new hand.
 import TableErrorBoundary from './components/game/TableErrorBoundary';
 import TableReconnectBanner from './components/game/TableReconnectBanner';
-import { clearStalePerHandKeys, viewerHoleCardsOf } from './utils/tablePayload';
+import { clearStalePerHandKeys, sanitizeHandHistory, sanitizeShownCards, viewerHoleCardsOf } from './utils/tablePayload';
 import { recordVariantFromTable } from './utils/handLog';
 // R3 (contract I1) — a friend's table invite keeps how to enter that table.
 import { tableInviteFields } from './utils/tableInvite';
@@ -1517,7 +1517,7 @@ function App() {
       // addHandHistory's cap). Filter malformed records (no players
       // array) so old pre-migration rows don't crash the replay viewer.
       const hh = Array.isArray(payload?.handHistory) ? payload.handHistory : [];
-      const usable = hh.filter((h) => h && Array.isArray(h.players) && h.players.length > 0);
+      const usable = hh.map(sanitizeHandHistory).filter((h) => h && Array.isArray(h.players) && h.players.length > 0);
       if (usable.length > 0) {
         const oldestFirst = usable.slice().reverse().slice(-20);
         useTableStore.setState({ handHistories: oldestFirst });
@@ -1939,7 +1939,8 @@ function App() {
     // Hand history from server — kept in memory only (server is source of
     // truth; it broadcasts durableState on reconnect so we rehydrate). No
     // sessionStorage mirror per the "no sessionStorage" policy.
-    socket.on('handHistory', (history) => {
+    socket.on('handHistory', (raw) => {
+      const history = sanitizeHandHistory(raw); // (the lobby log below takes the same clean record)
       useTableStore.getState().addHandHistory(history);
       // R2 (APPUI-15) — the lobby's own log: the record does not say which
       // seat was his, so stamp the seat he holds at that table now (the
@@ -1987,13 +1988,21 @@ function App() {
             viewerSeat: viewerHoleCards ? yourSeat : history.viewerSeat,
             viewerHoleCards: viewerHoleCards || undefined,
             tableId: histTid ?? (src && src.tableId != null ? src.tableId : null),
-            tableName: (src && (src.tableName || src.name)) || null,
+            // (a newer server names the table itself: kept when no live state does)
+            tableName: (src && (src.tableName || src.name)) || (typeof history.tableName === 'string' && history.tableName) || null,
             receivedAt: Date.now(),
           };
           useProgressStore.getState().noteHandRecord(stamped, useGameStore.getState().playerName);
         }
       } catch { /* best-effort */ }
     });
+    // 2026-12-27 (Last Hand rebuilt) — a hand shown after the pot was over goes
+    // with that hand's record (checked cards only, by its table and number).
+    const onShownHand = (data) => {
+      const cards = sanitizeShownCards(data && data.cards);
+      if (cards) useTableStore.getState().noteShownCards({ tableId: data.tableId, handNumber: data.handNumber, seatIndex: data.seatIndex, cards });
+    };
+    socket.on('muckedHandRevealed', onShownHand);
 
     // Provably fair
     // Gameplay audit F162 (2026-10-21) — another table's frame (multi-table:
@@ -2465,6 +2474,7 @@ function App() {
       socket.off('scratchCardEarned', onScratchCardEarned);
       socket.off('seasonRewardAwarded', onSeasonRewardAwarded);
       socket.off('handHistory');
+      socket.off('muckedHandRevealed', onShownHand);
       socket.off('durableState');
       socket.off('inventoryUpdated');
       socket.off('deckCommitment');

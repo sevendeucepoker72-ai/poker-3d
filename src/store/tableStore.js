@@ -11,6 +11,7 @@ import {
   tableScope, sittingOutHereOf, deckCommitmentUpdate, deckRevelationUpdate, deckViewForShownTable,
 } from '../utils/tableFlows';
 import { recordVariantFromTable } from '../utils/handLog';
+import { noteShown } from '../utils/lastHands';
 
 // 2026-10-07 — every gated play emit records how to replay itself, so a
 // login_required refusal that lands on a signed-out socket (reconnect race) can
@@ -518,6 +519,15 @@ export const useTableStore = create((set, get) => ({
       if (variant) rec = { ...rec, variant };
     } catch { /* best-effort */ }
     return { handHistories: [...state.handHistories, rec].slice(-20) };
+  }),
+  // 2026-12-27 (Last Hand rebuilt) — cards a player chose to show after a hand
+  // (`muckedHandRevealed`, sent to the whole table): kept by hand and seat, so
+  // the Last Hand screen has every hand that was shown. Never cleared on
+  // leaving a table (his hands are not either); the newest 40 hands.
+  shownCards: {},
+  noteShownCards: (shown) => set((state) => {
+    const next = noteShown(state.shownCards, shown);
+    return next === state.shownCards ? state : { shownCards: next };
   }),
 
   // Provably fair

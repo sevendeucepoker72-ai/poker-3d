@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { useTableStore } from './tableStore';
 import { denverDateKey, dateKeyOf, toEpochMs, addDaysToDateKey } from '../utils/denverTime';
 import { normalizeItemType, vipXpTierFor } from '../utils/economyCatalog';
-import { ownHandResult, mergeHandRecordStamps } from '../utils/handLog';
+import { ownHandResult, mergeHandRecordStamps, handKey } from '../utils/handLog';
+import { mergeHandLists, trimKeepingOwn } from '../utils/lastHands';
 
 // 2026-10-11 (R2, APPUI-48) — notification ids are unique ACROSS page loads:
 // NotificationCenter keeps the list (and its read ids) in sessionStorage, and a
@@ -205,16 +206,8 @@ const HAND_LOG_MAX = 100;
 function freshSession() {
   return { startedAt: Date.now(), hands: 0, wins: 0, net: 0 };
 }
-/** `<tableId>:<handNumber>` of a record (live: stamped tableId; stored: from its hand id), or null. */
-export function handKey(rec) {
-  if (!rec || rec.handNumber == null) return null;
-  if (rec.tableId != null && rec.tableId !== '') return `${rec.tableId}:${rec.handNumber}`;
-  if (typeof rec.handId === 'string') {
-    const parts = rec.handId.split('-');
-    if (parts.length >= 4) return `${parts.slice(0, -3).join('-')}:${parts[parts.length - 3]}`;
-  }
-  return null;
-}
+// (2026-12-27: handKey lives in utils/handLog.js, shared with the Last Hand screen)
+export { handKey };
 
 /** The streak day (1..7) the NEXT claim pays: continues after a claim yesterday (Denver), else restarts at 1. */
 export function nextLoginRewardDay(progress, nowMs = Date.now()) {
@@ -605,11 +598,15 @@ export const useProgressStore = create((set, get) => ({
    * account (sign-out + another sign-in in the same tab) starts with empty
    * local logs: the previous player's recent hands / session counters are
    * never shown to the next one.
+   * 2026-12-27 — the table's own list too (the Last Hand button reads both):
+   * the server's list only replaces it when the next player has hands at all.
    */
   accountId: null,
   noteAccount: (userId) => {
     const id = userId == null ? null : String(userId);
-    if (get().accountId === id) return;
+    const before = get().accountId;
+    if (before === id) return;
+    if (before !== null) useTableStore.setState({ handHistories: [], shownCards: {} });
     set({ accountId: id, handLog: [], session: freshSession(), tournamentResults: [], tournamentTableIds: [] });
   },
 
@@ -671,7 +668,8 @@ export const useProgressStore = create((set, get) => ({
     const key = handKey(rec);
     const log = get().handLog;
     if (key && log.some((h) => handKey(h) === key)) return;
-    const next = [...log, rec].slice(-HAND_LOG_MAX);
+    // 2026-12-27 — hands he only watched (after a bust) make room first.
+    const next = trimKeepingOwn([...log, rec], HAND_LOG_MAX, myName);
     const own = ownHandResult(rec, myName, { tournamentTableIds: get().tournamentTableIds });
     const s = get().session;
     set({
@@ -688,17 +686,13 @@ export const useProgressStore = create((set, get) => ({
     if (!Array.isArray(records)) return;
     const usable = records.filter((h) => h && Array.isArray(h.players) && h.players.length > 0);
     const oldestFirst = usable.slice().reverse();
-    const seen = new Map(); // key -> index in merged
-    const merged = [];
-    for (const h of [...oldestFirst, ...get().handLog]) {
-      const k = handKey(h);
-      // C2 — the stored copy is kept, plus the live copy's stamps it lacks
-      // (tableKind / tournamentId / yourSeat ...): a tournament hand stays one.
-      if (k && seen.has(k)) { const i = seen.get(k); merged[i] = mergeHandRecordStamps(merged[i], h); continue; }
-      if (k) seen.set(k, merged.length);
-      merged.push(h);
-    }
-    set({ handLog: merged.slice(-HAND_LOG_MAX) });
+    // C2 — the stored copy is kept, plus the live copy's stamps it lacks
+    // (tableKind / tournamentId / yourSeat ...): a tournament hand stays one.
+    // 2026-12-27 — a hand the server's list does not have (any more, or not
+    // yet) stays where it was played: it was added at the end, so after a
+    // reconnect an old hand of his could be the "last" one.
+    const merged = mergeHandLists(oldestFirst, get().handLog, (live, stored) => mergeHandRecordStamps(stored, live));
+    set({ handLog: trimKeepingOwn(merged, HAND_LOG_MAX) });
   },
 
   /**
