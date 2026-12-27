@@ -244,6 +244,35 @@ export function winningFive(handResult, yourSeat) {
 }
 
 /**
+ * The five cards with the gold edge. A table that does not time the end of a
+ * hand keeps its own rule (the viewer's best five). One that does: the paid
+ * hand; everybody folded = his own five only when HE won the pot.
+ */
+export function goldFiveOf(gs, yourSeat, ownFive) {
+  const own = listOf(ownFive);
+  if (!timesHandEnd(gs)) return own;
+  const paid = winningFive(gs.handResult, yourSeat);
+  if (paid) return paid;
+  return (wonBySeat(gs).get(yourSeat) || 0) > 0 ? own : [];
+}
+
+/**
+ * Where the player stands at the table on screen by the SERVER's newest state
+ * (tableStore), not by the finished hand that is still being shown: a player who
+ * just busted is drawn in his chair for a few seconds, but leaving the table
+ * then is a watcher leaving, never "your seat stays in play".
+ */
+export function seatOnServer(table) {
+  const gs = table?.gameState || null;
+  return {
+    gameState: gs,
+    yourSeat: gs?.yourSeat ?? table?.mySeat ?? -1,
+    phase: gs?.phase || 'WaitingForPlayers',
+    isSpectating: table?.isSpectating === true || gs?.isSpectator === true,
+  };
+}
+
+/**
  * The hand records to read while a result is hidden: the record of the hand on
  * screen arrives with (just before) its result, so it waits for the winner.
  */
@@ -285,6 +314,29 @@ export function createHandEndController(deps) {
   let grace = [];        // { when, fn, timer }
   let timer = null;
   let shown = null;
+  let kept = null;       // the finished hand's result as first shown
+
+  /**
+   * A finished hand's result does not change, but a full frame (a resync, an
+   * extra seat, his own switch to watching: without his mucked cards) carries it
+   * in a new object. The HUD plays the winner banner, the confetti, the showdown
+   * and the hand count once per result OBJECT, so the first one is kept for as
+   * long as the hand is on the table, also after its window.
+   */
+  const steady = (gs) => {
+    if (!timesHandEnd(gs) || gs.phase !== 'HandComplete' || !gs.handResult) return gs;
+    const key = handKeyOf(gs);
+    if (!key) return gs;
+    if (!kept || kept.key !== key) { kept = { key, end: gs, from: gs, out: gs }; return gs; }
+    if (gs.handResult === kept.end.handResult) return gs;
+    if (kept.from !== gs) {
+      const sameResult = viewerLostSeat(gs, kept.end)
+        || JSON.stringify(gs.handResult) === JSON.stringify(kept.end.handResult);
+      kept.from = gs;
+      kept.out = sameResult ? { ...gs, handResult: kept.end.handResult } : gs;
+    }
+    return kept.out;
+  };
 
   const run = (fn) => {
     later(() => { try { fn(); } catch (e) { try { console.error('[hand-end] a held notice failed:', e); } catch { /* ignore */ } } });
@@ -304,7 +356,7 @@ export function createHandEndController(deps) {
     stopTimer();
     let view = viewNow();
     if (view && !view.open) { cur = null; view = null; }
-    const gs = input.gameState;
+    const gs = steady(input.gameState);
     let gameState = gs;
     let { mySeat, isSpectating } = input;
     if (view) {
@@ -359,7 +411,7 @@ export function createHandEndController(deps) {
 
   const frame = (nextInput) => {
     input = { ...input, ...nextInput };
-    const gs = input.gameState;
+    const gs = steady(input.gameState);
     if (input.connected === false) { last = null; lostFrame = gs; }
     if (cur) {
       const sameHand = !!gs && input.onTable !== false && handKeyOf(gs) === cur.plan.key && DONE_PHASES.has(gs.phase);

@@ -141,6 +141,11 @@
   .hud:not(.cinematic-hud):has(.showdown-strip) .left-rail-btns { visibility: hidden; }
 }
 
+/* Somebody watching: "Spectating / Leave" lay across the strip's title and its
+   line. It steps aside while the strip is open (on a phone held sideways it is
+   under it anyway); a tap on the strip brings it back, the menu has Back to Lobby. */
+.hud:has(.showdown-strip) .app-spectator-banner { visibility: hidden; }
+
 /* The line: full when the winner is shown, gone when the next hand comes. */
 .hand-end-line { flex: 0 0 auto; display: block; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(120, 160, 255, 0.18); }
 .hand-end-line > i {

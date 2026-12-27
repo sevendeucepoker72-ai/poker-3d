@@ -376,6 +376,79 @@ test('his own bust: the seat and the spectator switch wait with the hand', () =>
   assert.deepEqual([s.mySeat, s.isSpectating, s.gameState], [-1, true, spec]);
 });
 
+test('the same result in a new object (a resync, an extra seat, his switch to watching) is the SAME result, also after the window', () => {
+  const copy = (g) => JSON.parse(JSON.stringify(g));
+  const r = rig();
+  r.frame({ gameState: live(), mySeat: 0 });
+  const first = done({ runoutFrom: null, runoutStepMs: 0, handEndMs: 6000 });
+  r.frame({ gameState: first });
+  r.go(3000);
+  let s = r.frame({ gameState: copy(first) });
+  assert.equal(s.gameState.handResult, first.handResult, 'in the window');
+  r.go(3000);
+  // Everything else of the newer frame counts.
+  const after = { ...copy(first), tableHold: { reason: 'short_table' } };
+  s = r.frame({ gameState: after });
+  assert.deepEqual([s.open, s.gameState.tableHold], [false, after.tableHold]);
+  assert.equal(s.gameState.handResult, first.handResult, 'after the window: nothing plays twice');
+  assert.equal(r.frame({ gameState: after }).gameState, s.gameState, 'one object per frame');
+  assert.equal(after.handResult === first.handResult, false, 'the server frame itself is not changed');
+  // Now he only watches: the server leaves his mucked cards out of the list.
+  const watching = copy(first);
+  watching.yourSeat = -1; watching.isSpectator = true;
+  watching.handResult.showdownHands = watching.handResult.showdownHands.slice(1);
+  s = r.frame({ gameState: watching, mySeat: -1, isSpectating: true });
+  assert.equal(s.gameState.handResult, first.handResult);
+  assert.equal(s.isSpectating, true);
+  // A result that really is another one goes through, and so does the next hand's.
+  const other = copy(first); other.handResult.winners[0].chipsWon = 5;
+  assert.equal(r.frame({ gameState: other, mySeat: 0, isSpectating: false }).gameState, other);
+  r.frame({ gameState: live({ handNumber: 13 }) });
+  const next = done({ handNumber: 13 });
+  assert.equal(r.frame({ gameState: next }).open, true);
+  assert.equal(r.go(10200).gameState, next);
+  // A cash table / an older server: the very object of the frame, every time.
+  const cash = { ...copy(first), isTournament: false, handEndMs: 0, handNumber: 14 };
+  const again = copy(cash);
+  r.frame({ gameState: cash });
+  assert.equal(r.frame({ gameState: again }).gameState, again);
+});
+
+test('leaving the table goes by the server: a player whose bust is still on screen has no seat to keep', () => {
+  const spec = done({ isSpectator: true, yourSeat: -1 });
+  assert.deepEqual(H.seatOnServer({ gameState: spec, mySeat: 0, isSpectating: true }), { gameState: spec, yourSeat: -1, phase: 'HandComplete', isSpectating: true });
+  const mine = live();
+  assert.deepEqual(H.seatOnServer({ gameState: mine, mySeat: 0, isSpectating: false }), { gameState: mine, yourSeat: 0, phase: 'PreFlop', isSpectating: false });
+  const old = live(); delete old.yourSeat; delete old.isSpectator;
+  assert.equal(H.seatOnServer({ gameState: old, mySeat: 4, isSpectating: false }).yourSeat, 4, 'a frame without yourSeat: the store');
+  assert.deepEqual(H.seatOnServer({ gameState: null, mySeat: -1, isSpectating: false }), { gameState: null, yourSeat: -1, phase: 'WaitingForPlayers', isSpectating: false });
+  // Every way off the table asks it (Back / Back to Lobby, his other tournament, the dialog, Customize Avatar).
+  const view = between(HUD, 'function tableLeaveView() {', '\n}');
+  assert.match(view, /seatOnServer\(useTableStore\.getState\(\)\)/);
+  // The lines below it use the same names as before: they ARE the server's now.
+  for (const [a, b, names] of [
+    ['const goToTournamentSeat = useCallback(', '}, [tourneyStartOffer', 'gameState, phase, isSpectating, onTournamentSeat'],
+    ['const handleBackToLobby = useCallback(', '}, [leaveTable, setScreen, isMyTurn', 'gameState, yourSeat, phase, isSpectating, onTournamentSeat'],
+    ['const confirmTournamentLeave = useCallback(', '}, [tournamentLeaveVia', 'gameState, isSpectating, onTournamentSeat'],
+    ['{/* Customize Avatar', "setScreen('customizer');", 'gameState, yourSeat, phase, isSpectating, onTournamentSeat'],
+  ]) {
+    const body = between(HUD, a, b);
+    const at = body.indexOf(`const { ${names} } = tableLeaveView();`);
+    assert.ok(at > 0, a);
+    assert.ok(at < body.search(/if \([^)]*onTournamentSeat\)/), `${a}: read before it is used`);
+    assert.match(body.slice(at), /stopSpectating\(\);/, a);
+  }
+  // Auto Deal never deals at a tournament table, also while he only looks seated.
+  assert.match(HUD, /if \(autoDeal && phase === 'HandComplete' && !isSpectating && !onTournamentSeat && !timedHandKey\) \{/);
+});
+
+test('wiring: the showdown put away stays away for that hand, by the hand it was opened for', () => {
+  const away = between(HUD, 'const putShowdownAway = useCallback(', '}, []);');
+  assert.match(away, /showdownPutAwayRef\.current = showdownHandRef\.current;/);
+  assert.match(HUD, /const timedHandKey = timesHandEnd\(gameState\) \? handKeyOf\(gameState\) : '';/);
+  assert.match(HUD, /if \(!timedHandKey \|\| showdownPutAwayRef\.current !== timedHandKey\) setShowShowdown\(true\);/);
+});
+
 test('the table goes quiet on the same hand (it broke, or the event ended): the result stays its whole time', () => {
   const r = rig();
   r.frame({ gameState: live(), mySeat: 0 });
@@ -470,8 +543,13 @@ test('wiring: GameHUD - his bust screen after the hand; no Deal now while the ha
   const bust = between(HUD, 'const showBust = () => {', "socket.on('eliminatedToSpectator', elimHandler);");
   assert.match(bust, /holdUntilWindowEnd\(showBust\);/);
   assert.match(bust, /eliminationShownElsewhere\(/);
-  assert.ok(HUD.indexOf('{!handWindowOpen && (<>') > 0);
-  assert.ok(HUD.indexOf('{!handWindowOpen && (<>') < HUD.indexOf('Deal now\n'));
+  // (and not in the moment between the window's end and the next hand's frame;
+  // a table without a timed hand end offers it as before)
+  const dealGate = '{!handWindowOpen && (dealNowReady || !timedHandKey) && (<>';
+  assert.ok(HUD.indexOf(dealGate) > 0);
+  assert.ok(HUD.indexOf(dealGate) < HUD.indexOf('Deal now\n'));
+  assert.match(HUD, /const \[dealNowReady, setDealNowReady\] = useState\(true\);/);
+  assert.match(HUD, /if \(handWindowOpen\) \{ setDealNowReady\(false\); return undefined; \}/);
   assert.match(HUD, /const showdownDelay = quickShowdown \? 1500 : \(windowMs > 0 \? windowMs : 5000\);/);
   assert.match(HUD, /windowMs > 0 \? Math\.max\(1200, windowMs - 600\) : 3500\)/);
   // Actions are still built from the server's own state.
@@ -499,7 +577,17 @@ test('the gold edge is on the paid hand: his own when he won chips, else the mai
   assert.equal(H.winningFive({ winners: [{ seatIndex: 2, chipsWon: 900 }] }, 0), null);
   assert.equal(H.winningFive(null, 0), null);
   // only at a table that times the end of a hand: every other table keeps its own rule
-  assert.match(HUD, /const paidFive = timesHandEnd\(gameState\) \? winningFive\(gameState\.handResult, yourSeat\) : null;/);
+  const own = five(12);
+  const timed = (handResult) => done({ handResult });
+  assert.deepEqual(H.goldFiveOf(timed(result), 1, own), five(7));
+  const folded = { winners: [{ seatIndex: 2, chipsWon: 900, handName: 'Won by fold', bestFiveCards: [] }] };
+  assert.deepEqual(H.goldFiveOf(timed(folded), 2, own), own, 'everybody folded to him');
+  assert.deepEqual(H.goldFiveOf(timed(folded), 0, own), [], 'he folded: his cards are not the winning hand');
+  assert.deepEqual(H.goldFiveOf(timed(null), 0, undefined), []);
+  const cash = { ...done({ handResult: folded }), isTournament: false, handEndMs: 0 };
+  assert.deepEqual(H.goldFiveOf(cash, 0, own), own, 'a cash table: as before');
+  assert.deepEqual(H.goldFiveOf(null, 0, null), []);
+  assert.match(HUD, /const goldFive = goldFiveOf\(gameState, yourSeat, handStrength\?\.bestFive\);/);
 });
 
 test('the showdown strip keeps every line the old sheet had, leaves the board alone, and is blue / gold with no blur', () => {
@@ -511,6 +599,7 @@ test('the showdown strip keeps every line the old sheet had, leaves the board al
   assert.ok(STRIP.includes("document.querySelector('.hud-community')"), 'measured from the board');
   assert.doesNotMatch(HUD, /<div className="showdown-overlay"[^>]*>\s*<div className="showdown-panel" /, 'the black sheet is gone');
   assert.doesNotMatch(STRIP_CSS, /backdrop-filter|inset:\s*0;|blur\(/);
+  assert.match(STRIP_CSS, /\.hud:has\(\.showdown-strip\) \.app-spectator-banner \{ visibility: hidden; \}/, 'nothing lies across it for somebody watching');
   const colours = [
     ...[...STRIP_CSS.matchAll(/#([0-9a-f]{6})\b/gi)].map((m) => [m[0], [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16))]),
     ...[...STRIP_CSS.matchAll(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/g)].map((m) => [m[0], m.slice(1, 4).map(Number)]),

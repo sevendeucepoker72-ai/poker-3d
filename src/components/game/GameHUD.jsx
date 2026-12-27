@@ -66,7 +66,7 @@ import { reportPlayRefusal, notePlayAttempt } from '../../services/playRefusal';
 import { useTimerStore, serverNow } from '../../store/timerStore';
 // 2026-12-27 — the table as it is SHOWN (the end of a hand, street by street)
 import { useShownTableStore, holdUntilResult, holdUntilWindowEnd, handWindowLeftMs } from '../../store/shownTableStore';
-import { handRecordsForShown, timesHandEnd, winningFive } from '../../utils/handEndReveal';
+import { handRecordsForShown, timesHandEnd, handKeyOf, goldFiveOf, seatOnServer } from '../../utils/handEndReveal';
 import { fullTurnSeconds, turnSecondsLeft, hintFadeTimes, TURN_FALLBACK_MS } from '../../utils/turnClock';
 import ShowdownStrip, { HandEndLine } from './ShowdownStrip';
 // 2026-10-10 (S2) — a LIVE tournament seat is kept in play (absent) when the
@@ -229,6 +229,13 @@ const ACTION_ERROR_TEXT = {
 };
 // 2026-12-27 — the line under the table while the board of an all-in comes out.
 const RUNOUT_TEXT = 'All in. Dealing the rest of the board...';
+/** "Deal now" at a table that times the end of a hand: this long after the window. */
+const DEAL_NOW_AFTER_WINDOW_MS = 2500;
+/** Leaving the table: where the player stands by the server's newest state (not by the hand still shown). */
+function tableLeaveView() {
+  const now = seatOnServer(useTableStore.getState());
+  return { ...now, onTournamentSeat: isTournamentSeatView(now.gameState, now.yourSeat) };
+}
 // The fixed-limit variants (the server's bettingStructure 'fixed-limit').
 const FIXED_LIMIT_VARIANT = /^(seven-card-stud|seven-card-stud-hi-lo|razz|triple-draw)$/;
 
@@ -389,8 +396,9 @@ export default function GameHUD() {
   // 2026-12-27 — the hand whose showdown strip was put away (by a tap, or by the
   // Quick Showdown time): a later frame of the same hand does not bring it back.
   const showdownPutAwayRef = useRef(null);
+  const showdownHandRef = useRef(''); // the hand the strip was last opened for
   const putShowdownAway = useCallback(() => {
-    showdownPutAwayRef.current = useShownTableStore.getState().handKey;
+    showdownPutAwayRef.current = showdownHandRef.current;
     setShowShowdown(false);
   }, []);
 
@@ -1276,8 +1284,7 @@ export default function GameHUD() {
   const isShowdownPhase = phase === 'Showdown' || phase === 'HandComplete';
   // 2026-12-27 — at a table that times the end of a hand the gold edge is on the
   // WINNER's five cards (it was on his own best five, won or lost).
-  const paidFive = timesHandEnd(gameState) ? winningFive(gameState.handResult, yourSeat) : null;
-  const goldFive = paidFive || handStrength?.bestFive || [];
+  const goldFive = goldFiveOf(gameState, yourSeat, handStrength?.bestFive);
   const winningCardIndices = isShowdownPhase && goldFive.length > 0
     ? getWinningCardIndices(yourCards, communityCards, goldFive)
     : null;
@@ -2073,6 +2080,7 @@ export default function GameHUD() {
   }, [phase, handResult, yourSeat, pot]);
 
   // Show showdown overlay when hand result is available
+  const timedHandKey = timesHandEnd(gameState) ? handKeyOf(gameState) : '';
   useEffect(() => {
     if (
       (phase === 'Showdown' || phase === 'HandComplete') &&
@@ -2083,9 +2091,9 @@ export default function GameHUD() {
       // 2026-12-27 — where the server times the end of a hand the result stays
       // until then (the owner: 5 s or less was too fast); put away by a tap, it
       // stays away for that hand (a new frame of it no longer re-opens it).
-      const { handKey } = useShownTableStore.getState();
       const windowMs = handWindowLeftMs();
-      if (!handKey || showdownPutAwayRef.current !== handKey) setShowShowdown(true);
+      showdownHandRef.current = timedHandKey;
+      if (!timedHandKey || showdownPutAwayRef.current !== timedHandKey) setShowShowdown(true);
       // Auto-dismiss: 1.5s if quick showdown, else 5s (#13)
       const showdownDelay = quickShowdown ? 1500 : (windowMs > 0 ? windowMs : 5000);
       if (showdownTimerRef.current) clearTimeout(showdownTimerRef.current);
@@ -2109,7 +2117,7 @@ export default function GameHUD() {
     return () => {
       if (showdownTimerRef.current) clearTimeout(showdownTimerRef.current);
     };
-  }, [phase, handResult, quickShowdown, putShowdownAway]);
+  }, [phase, handResult, quickShowdown, putShowdownAway, timedHandKey]);
 
   // Sync server turn timestamp to shared timer store (for all seat pod rings)
   const serverTurnStartedAt = gameState?.turnStartedAt || 0;
@@ -2568,7 +2576,8 @@ export default function GameHUD() {
   // players, a table break, a pending bust check), and a client 'startHand'
   // must not race them.
   useEffect(() => {
-    if (autoDeal && phase === 'HandComplete' && !isSpectating && !onTournamentSeat) {
+    // (2026-12-27: nor for a player who just busted and only watches the table)
+    if (autoDeal && phase === 'HandComplete' && !isSpectating && !onTournamentSeat && !timedHandKey) {
       if (autoDealTimerRef.current) clearTimeout(autoDealTimerRef.current);
       autoDealTimerRef.current = setTimeout(() => {
         startHand();
@@ -2577,7 +2586,17 @@ export default function GameHUD() {
     return () => {
       if (autoDealTimerRef.current) clearTimeout(autoDealTimerRef.current);
     };
-  }, [autoDeal, phase, isSpectating, startHand, onTournamentSeat]);
+  }, [autoDeal, phase, isSpectating, startHand, onTournamentSeat, timedHandKey]);
+
+  // 2026-12-27 — the server deals the next tournament hand as the window closes;
+  // its frame can come a moment later, and "Deal now" flashed up in between. It
+  // is offered there only when the next hand is really not coming by itself.
+  const [dealNowReady, setDealNowReady] = useState(true);
+  useEffect(() => {
+    if (handWindowOpen) { setDealNowReady(false); return undefined; }
+    const id = setTimeout(() => setDealNowReady(true), DEAL_NOW_AFTER_WINDOW_MS);
+    return () => clearTimeout(id);
+  }, [handWindowOpen]);
 
   // Fast Mode (#12) — R2 (P3 / GAME-11): fast mode is the PLAYER's own
   // setting on the server (`fastModeSet { enabled }`), so it is sent only
@@ -3552,13 +3571,14 @@ export default function GameHUD() {
   const goToTournamentSeat = useCallback(() => {
     const offer = tourneyStartOffer;
     if (!offer) return;
+    const { gameState, phase, isSpectating, onTournamentSeat } = tableLeaveView();
     const inLiveHand = phase && phase !== 'WaitingForPlayers' && phase !== 'HandComplete' && phase !== 'Showdown';
     if (onTournamentSeat) {
       const ok = typeof window !== 'undefined' && window.confirm(`Go to ${offer.name}? Your seat at this tournament stays in play while you are away.`);
       if (!ok) return;
       leaveTournamentSeatToLobby('lobby', gameState);
       leaveTable();
-    } else if (seatedHere) {
+    } else if (seatedHere && !isSpectating) {
       const parts = ['Leave this table and take your tournament seat?'];
       parts.push(spinGoEntryLive ? 'Leaving forfeits your Spin & Go entry.' : 'Your chips here go back to your balance.');
       if (inLiveHand) parts.push('Your hand here will be folded.');
@@ -3575,13 +3595,16 @@ export default function GameHUD() {
     // (the leave first reaches the server; the lobby's Return banner shows the
     // answer and offers Return again if it is refused)
     setTimeout(() => { returnToTournament(key).catch(() => { /* answered in the store */ }); }, 700);
-  }, [tourneyStartOffer, phase, onTournamentSeat, seatedHere, spinGoEntryLive, isSpectating, gameState, leaveTable, stopSpectating, setScreen]);
+  }, [tourneyStartOffer, seatedHere, spinGoEntryLive, leaveTable, stopSpectating, setScreen]);
 
   const handleBackToLobby = useCallback(() => {
     // 2026-10-10 (S2) — a LIVE tournament seat: say what leaving means (the
     // seat stays in play, auto-folded, until he returns) before leaving.
     // Gameplay audit F139 — answers what happened (the browser / Android Back
     // button runs this too): 'dialog' | 'stayed' | 'left'.
+    // 2026-12-27 — by the SERVER's state (tableLeaveView): a player who busted
+    // in the hand still on screen has no seat to keep.
+    const { gameState, yourSeat, phase, isSpectating, onTournamentSeat } = tableLeaveView();
     if (onTournamentSeat) {
       setTournamentLeaveVia('lobby');
       return 'dialog';
@@ -3623,7 +3646,7 @@ export default function GameHUD() {
     leaveTable();
     setScreen('lobby');
     return 'left';
-  }, [leaveTable, setScreen, phase, gameState, yourSeat, isMyTurn, onTournamentSeat, isSpectating, isSeated, stopSpectating, spinGoEntryLive]);
+  }, [leaveTable, setScreen, isMyTurn, isSeated, stopSpectating, spinGoEntryLive]);
   // Gameplay audit F139 (2026-10-21) — the browser / Android Back button on
   // the table runs this same Back to Lobby (App.jsx popstate; services/
   // tableBack): it used to switch screens only, leaving the seat dealt in.
@@ -3637,10 +3660,14 @@ export default function GameHUD() {
   const confirmTournamentLeave = useCallback(() => {
     const via = tournamentLeaveVia === 'customizer' ? 'customizer' : 'lobby';
     setTournamentLeaveVia(null);
-    leaveTournamentSeatToLobby(via, gameState);
-    leaveTable();
+    // (2026-12-27: the hand that was on when the dialog opened can have put him
+    // out since: then there is no seat to come back to)
+    const { gameState, isSpectating, onTournamentSeat } = tableLeaveView();
+    if (!gameState || onTournamentSeat) leaveTournamentSeatToLobby(via, gameState);
+    if (isSpectating) stopSpectating();
+    else leaveTable();
     setScreen(via);
-  }, [tournamentLeaveVia, gameState, leaveTable, setScreen]);
+  }, [tournamentLeaveVia, leaveTable, stopSpectating, setScreen]);
 
   // 2026-12-27 — the board of an all-in is coming out (the hand is over on the
   // server): nobody acts, so the waiting line, never the betting bar.
@@ -4354,6 +4381,7 @@ export default function GameHUD() {
                   onClick={() => {
                     // S2 — a LIVE tournament seat: the same explanation as
                     // Back to Lobby before the table screen is left.
+                    const { gameState, yourSeat, phase, isSpectating, onTournamentSeat } = tableLeaveView();
                     if (onTournamentSeat) {
                       setShowOptions(false);
                       setTournamentLeaveVia('customizer');
@@ -5048,7 +5076,7 @@ export default function GameHUD() {
                   2026-12-08: nor while hand-for-hand holds the table.) */}
               {/* (2026-12-27: nor while a finished tournament hand is still on
                   screen: one tap would skip it for the whole table.) */}
-              {!handWindowOpen && (<>
+              {!handWindowOpen && (dealNowReady || !timedHandKey) && (<>
               {!tournamentHeld && !shortTableHeld && !handForHandWaiting && (
               <button
                 className="action-btn deal"
