@@ -9,6 +9,7 @@ import ReportPlayerSheet from '../ui/ReportPlayerSheet';
 import HandReplaySteps from './HandReplaySteps';
 import { HandResult, HandStory, HandStrip } from './LastHandParts';
 import { useLastHands, useOwnTurn } from './useLastHands';
+import { lastHandOpened, stopLateTaps } from './lastHandScreen';
 import './LastHands.css';
 
 /*
@@ -254,8 +255,12 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
   useEffect(() => {
     const next = turnStep(turnState.current, { mine: myTurn, startedAt: turnStartedAt }, sheetOpen);
     turnState.current = next;
-    if (next.action === 'close') closeRef.current();
+    // its buttons lie over Fold / Raise / All-In: a tap on its way is for this screen
+    if (next.action === 'close') { stopLateTaps(); closeRef.current(); }
   }, [myTurn, turnStartedAt, sheetOpen]);
+
+  // A notice that goes away by itself (Game Over) waits until this is closed.
+  useEffect(() => lastHandOpened(), []);
 
   // ── Keyboard: none of it reaches the table's hotkeys ──
   // (a window listener in the CAPTURE phase, like the report sheet's; while

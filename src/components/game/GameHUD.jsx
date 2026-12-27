@@ -69,6 +69,7 @@ import { useShownTableStore, holdUntilResult, holdUntilWindowEnd, handWindowLeft
 import { handRecordsForShown, timesHandEnd, handKeyOf, goldFiveOf, seatOnServer } from '../../utils/handEndReveal';
 import { fullTurnSeconds, turnSecondsLeft, hintFadeTimes, TURN_FALLBACK_MS } from '../../utils/turnClock';
 import ShowdownStrip, { HandEndLine } from './ShowdownStrip';
+import { LATE_STRIP_TAP_MS, stopLateTaps } from '../replay/lastHandScreen';
 // 2026-10-10 (S2) — a LIVE tournament seat is kept in play (absent) when the
 // player leaves the table screen; he is told so first and returns from the lobby.
 import {
@@ -3825,6 +3826,16 @@ export default function GameHUD() {
   // panel while that panel is open; with the skin off it is unchanged.
   const chopBannerShown = !!(gameState?.isChoppedPot && gameState?.chopDetails && (phase === 'Showdown' || phase === 'HandComplete'));
   const showdownOverlayOpen = !!(showShowdown && handResult && handResult.showdownHands && handResult.showdownHands.length > 0);
+  // 2026-12-27 — the strip lies over the action bar and says "Tap to close". When
+  // it goes and he is first to act in the next hand, a tap that was on its way to
+  // it raised or went to the all-in question: that tap is dropped.
+  const stripUpRef = useRef(false);
+  const stripGoneAtRef = useRef(0);
+  useEffect(() => {
+    if (stripUpRef.current && !showdownOverlayOpen) stripGoneAtRef.current = Date.now();
+    stripUpRef.current = showdownOverlayOpen;
+    if (isMyTurn && !showdownOverlayOpen && Date.now() - stripGoneAtRef.current < LATE_STRIP_TAP_MS) stopLateTaps(LATE_STRIP_TAP_MS);
+  }, [showdownOverlayOpen, isMyTurn]);
   // (rows of the showdown strip)
   const shownHandRows = showdownOverlayOpen
     ? handResult.showdownHands.filter(h => Array.isArray(h.holeCards) && h.holeCards.length > 0) : [];

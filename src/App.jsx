@@ -91,6 +91,7 @@ import { finishOverlay, finishFrameOwnResult, prizeSuffix, tournamentResultFrom,
 // 2026-12-27 — a notice that gives a tournament hand away waits for its winner
 // (or, a bust and the finish, until the hand has been on screen).
 import { holdUntilResult, holdUntilWindowEnd, afterSeen } from './store/shownTableStore';
+import { whenLastHandClosed } from './components/replay/lastHandScreen';
 const notifyWithResult = (n) => holdUntilResult(() => useProgressStore.getState().addNotification(n));
 const notifyAfterHand = (n) => holdUntilWindowEnd(() => useProgressStore.getState().addNotification(n));
 // Sit & Go fix-all C2 — live hand records carry their table's kind (tournament hands are not wallet results).
@@ -1404,11 +1405,15 @@ function App() {
     // Quick game over
     socket.on('quickGameOver', (data) => {
       setQuickGameResult(data);
-      const t = setTimeout(() => {
-        quickGameTimeouts.delete(t);
-        setQuickGameResult(null);
-      }, 5000);
-      quickGameTimeouts.add(t);
+      // (2026-12-27: the 5 s start when no Last Hand screen covers it)
+      const wait = whenLastHandClosed(() => {
+        const t = setTimeout(() => {
+          quickGameTimeouts.delete(t);
+          setQuickGameResult(null);
+        }, 5000);
+        quickGameTimeouts.add(t);
+      });
+      if (wait) finishCloseTimers.add(wait);
     });
 
     // Quick game started notification
@@ -2378,33 +2383,37 @@ function App() {
         // 2026-12-27 — not over the winning hand: when that hand has been on
         // screen. It always comes (holdUntilWindowEnd), once; if he is not at
         // that table any more by then, as a toast. The 8 s count only while
-        // the tab is in front.
+        // the tab is in front. Nor under the Last Hand screen, which covers it:
+        // it comes when he closes that.
         holdUntilWindowEnd(() => {
-          const as = finishShownAs({
-            onTableScreen: useGameStore.getState().screen === 'table',
-            gameState: useTableStore.getState().gameState,
-            tournamentId: tid,
-          });
-          if (as === 'toast') {
-            useProgressStore.getState().addNotification({
-              type: 'achievement',
-              message: overlay.ownLine ? `${overlay.message} ${overlay.ownLine}` : overlay.message,
-              reward: { chips: 0, xp: 0 },
+          const wait = whenLastHandClosed(() => {
+            const as = finishShownAs({
+              onTableScreen: useGameStore.getState().screen === 'table',
+              gameState: useTableStore.getState().gameState,
+              tournamentId: tid,
             });
-            return;
-          }
-          const result = {
-            type: 'tournament',
-            winner: winner?.playerName || 'Unknown',
-            message: overlay.message,
-            ownLine: overlay.ownLine,
-          };
-          setQuickGameResult(result);
-          const cancel = afterSeen(8000, () => {
-            finishCloseTimers.delete(cancel);
-            setQuickGameResult((r) => (r === result ? null : r));
+            if (as === 'toast') {
+              useProgressStore.getState().addNotification({
+                type: 'achievement',
+                message: overlay.ownLine ? `${overlay.message} ${overlay.ownLine}` : overlay.message,
+                reward: { chips: 0, xp: 0 },
+              });
+              return;
+            }
+            const result = {
+              type: 'tournament',
+              winner: winner?.playerName || 'Unknown',
+              message: overlay.message,
+              ownLine: overlay.ownLine,
+            };
+            setQuickGameResult(result);
+            const cancel = afterSeen(8000, () => {
+              finishCloseTimers.delete(cancel);
+              setQuickGameResult((r) => (r === result ? null : r));
+            });
+            finishCloseTimers.add(cancel);
           });
-          finishCloseTimers.add(cancel);
+          if (wait) finishCloseTimers.add(wait);
         });
       }
     });
