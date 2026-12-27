@@ -389,6 +389,10 @@ test('swipe: to the right is the older hand, to the left the newer one, a scroll
   assert.equal(L.swipeOf(30, 0), null);
   assert.equal(L.swipeOf(70, 60), null);
   assert.equal(L.swipeOf(5, 200), null);
+  // every part that scrolls leaves the sideways finger to the screen (held sideways the two columns scroll themselves)
+  const css = bare(read('components/replay/LastHands.css'));
+  assert.match(css, /\.lasth-body \{[^}]*touch-action: pan-y;/);
+  assert.match(css, /\.lasth-result, \.lasth-story \{ touch-action: pan-y; \}/);
 });
 
 // ── Cards shown afterwards, shared links ───────────────────────────────────

@@ -244,6 +244,8 @@
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
 }
+/* (side by side these two scroll themselves: the swipe needs it on them too) */
+.lasth-result, .lasth-story { touch-action: pan-y; }
 .lasth-line-box { text-align: center; }
 .lasth-headline { font: italic 900 32px/1.1 'Exo 2', 'Segoe UI', system-ui, sans-serif; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
 .lasth-detail { margin-top: 3px; color: var(--lh-soft); font-size: 15px; font-weight: 600; }
