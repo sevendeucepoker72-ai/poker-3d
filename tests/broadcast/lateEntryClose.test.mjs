@@ -305,7 +305,8 @@ test('resolveRule: an `otherwise` may be a rule object; text stays a plain strin
   for (let i = 0; i < 20; i++) deep = { needs: ['never'], otherwise: deep };
   assert.equal(R.resolveRule(deep, {}), null);
   // 2026-12-08 (owner) - bumped again: the director's late-entry switch line (tests/broadcast/lateRegSwitch.test.mjs).
-  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-08');
+  // 2026-12-27 (owner) - bumped again: 20 seconds to act, the away line corrected (tests/broadcast/turnClock.test.mjs).
+  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-27');
   assert.ok(ASCII.test(JSON.stringify(R.QUALIFIER_RULES)), 'plain ASCII (AGENT.md rule 20)');
 });
 

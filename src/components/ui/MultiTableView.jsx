@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTableStore } from '../../store/tableStore';
+import { useShownTableStore } from '../../store/shownTableStore';
 import { useGameStore } from '../../store/gameStore';
 import { getSocket } from '../../services/socketService';
 import {
@@ -324,7 +325,9 @@ function mapGameStateToPanel(gs, { isPrimary }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function MultiTableView({ onClose }) {
-  const { gameState, sendAction, sendDraw, currentTableId } = useTableStore();
+  const { sendAction, sendDraw, currentTableId } = useTableStore();
+  // (2026-12-27: the primary table as it is shown, see store/shownTableStore.js)
+  const gameState = useShownTableStore((s) => s.gameState);
   const { playerName, chips, avatar } = useGameStore();
 
   const [secondary, setSecondary] = useState([]); // from multiTableManager

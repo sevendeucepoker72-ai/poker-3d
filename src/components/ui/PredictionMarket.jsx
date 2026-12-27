@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useThrottle } from '../../hooks/useThrottle';
+import { holdUntilResult } from '../../store/shownTableStore';
 import './PredictionMarket.css';
 
 // 2026-06-18 — Phase 3c: real, durable, SERVER-AUTHORITATIVE prediction
@@ -105,7 +106,9 @@ export default function PredictionMarket({
       setPositions(prev => ({ ...prev, [bet.marketId]: { outcome: bet.outcome, amount: bet.stake, potentialWin: bet.potentialWin } }));
       setStakeInput(prev => ({ ...prev, [bet.marketId]: { ...prev[bet.marketId], open: false } }));
     };
-    const onSettled = ({ handNumber, balance: bal, results }) => {
+    // (2026-12-27: with the winner on screen, not before)
+    const onSettled = (d) => holdUntilResult(() => showSettled(d));
+    const showSettled = ({ handNumber, balance: bal, results }) => {
       if (typeof bal === 'number') setBalance(bal);
       if (!Array.isArray(results)) return;
       const newResolved = {};

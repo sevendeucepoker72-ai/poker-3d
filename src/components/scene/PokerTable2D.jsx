@@ -9,6 +9,8 @@ import { memo, useRef, useEffect, useLayoutEffect, useState, useCallback, useMem
 // APP Precision final repair 1: a re-measured seat layout is committed at once
 import { flushSync } from 'react-dom';
 import { useTableStore } from '../../store/tableStore';
+import { useShownTableStore } from '../../store/shownTableStore';
+import { handRecordsForShown } from '../../utils/handEndReveal';
 import { useGameStore, SEAT_COUNT } from '../../store/gameStore';
 import { useTimerStore, serverNow } from '../../store/timerStore';
 import { getSocket } from '../../services/socketService';
@@ -332,7 +334,7 @@ const SeatPod = memo(function SeatPod({
   bigBlind, heroEmoji, onSitHere, winStreak,
   isTournament, heroAlreadySeated, isPendingMoveTarget,
   onBetSlide, spectatorSits, betSide, backCount, beyondCap, handNumber,
-  hideStats, appSlot = null, appRing = null,
+  hideStats, appSlot = null, appRing = null, runoutReveal = false,
 }) {
   // APP Precision package 2: the portrait slot classes (skin on, phone upright);
   // package 4: on the ring (wide screens) the seat's side and height ("l-top"),
@@ -518,8 +520,10 @@ const SeatPod = memo(function SeatPod({
   // briefly render opponent cards face-up outside Showdown/HandComplete.
   // Require: Showdown or HandComplete phase AND the seat isn't folded/mucked.
   // Defensive — never reveal cards just because the server sent them.
+  // (2026-12-27: `runoutReveal` = the hand is OVER on the server and the board of
+  // an all-in is being shown street by street: those cards are face up already.)
   const canRevealAtShowdown =
-    (phase === 'Showdown' || phase === 'HandComplete') &&
+    (phase === 'Showdown' || phase === 'HandComplete' || runoutReveal) &&
     !isFolded &&
     !serverSeat?.mucked;
   const showCardsFaceUp =
@@ -827,9 +831,13 @@ const SeatPod = memo(function SeatPod({
    PokerTable2D — main export
    ============================================================ */
 export default function PokerTable2D() {
-  const gameState      = useTableStore(s => s.gameState);
-  const mySeat         = useTableStore(s => s.mySeat);
-  const handHistories  = useTableStore(s => s.handHistories);
+  // 2026-12-27 — the table as it is SHOWN (store/shownTableStore.js): after a
+  // tournament hand the board comes out street by street, then the winner, and
+  // a busted player keeps his chair until the hand has been seen.
+  const gameState      = useShownTableStore(s => s.gameState);
+  const mySeat         = useShownTableStore(s => s.mySeat);
+  const allHandHistories = useTableStore(s => s.handHistories);
+  const handHistories  = useMemo(() => handRecordsForShown(allHandHistories, { gameState }), [allHandHistories, gameState]);
 
   const seats          = gameState?.seats ?? [];
   const phase          = gameState?.phase ?? 'WaitingForPlayers';
@@ -1295,12 +1303,17 @@ export default function PokerTable2D() {
   const [phaseBanner, setPhaseBanner] = useState(null);
   const phaseBannerTimerRef = useRef(null);
   const prevPhaseRef = useRef(phase);
+  const runoutOnRef = useRef(false);
+  const runoutOn = gameState?.runoutReveal === true;
+  useEffect(() => { runoutOnRef.current = runoutOn; }, [runoutOn]);
 
   useEffect(() => {
     if (phase === prevPhaseRef.current) return;
     prevPhaseRef.current = phase;
     const map = { Flop: 'THE FLOP', Turn: 'THE TURN', River: 'THE RIVER', Showdown: 'SHOWDOWN' };
-    const text = map[phase];
+    // (2026-12-27: not while the board of an all-in comes out: the words lay
+    // behind the cards, and the next street came before they were gone)
+    const text = runoutOnRef.current ? null : map[phase];
     if (text) {
       clearTimeout(phaseBannerTimerRef.current);
       setPhaseBanner(text);
@@ -1606,6 +1619,7 @@ export default function PokerTable2D() {
             bbSeat={blindSeats ? blindSeats.bb : null}
             handResult={handResult}
             phase={phase}
+            runoutReveal={runoutOn}
             onClickNameplate={onClickNameplate}
             bigBlind={bigBlind}
             heroEmoji={heroEmoji}

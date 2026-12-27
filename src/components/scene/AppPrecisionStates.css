@@ -679,6 +679,11 @@ html body .cinematic-table.app-seat-tight .seat-pod:is(.seat-pod--app-To, .seat-
 @media (max-width: 340px) and (orientation: portrait) {
   html body .cinematic-table.app-seat-layout .seat-pod--app-hero .seat-pod__action-bubble { left: 64px; }
 }
+/* - 2026-12-27: "HAND OVER" whole on a phone held upright (it read "HAND O...";
+     the end of a hand stays on screen for seconds now) */
+@media (max-width: 600px) and (orientation: portrait) {
+  html body .hud.cinematic-hud .app-strip__street[data-phase="HandComplete"] { font-size: 11.5px; letter-spacing: 0; }
+}
 /* - a phone held upright: the BOMB POT notice a size smaller (at 320 px its
      words were cut and it reached the side seats' plates) */
 @media (max-width: 600px) and (orientation: portrait) {

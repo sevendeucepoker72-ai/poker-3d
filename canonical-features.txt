@@ -1813,3 +1813,7 @@ admin-ban-mirror-status
 # The token starts at the media query: the bare '*{...}' part also matches the table skin's
 # 'html .cinematic-table *{...}' rule, so it would not catch the phone rule going missing.
 max-width:767px){*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+# 2026-12-27 (owner: "the end of hand thing is sometimes way too fast and people can't see what happened") -
+# after a tournament hand the table shows the board street by street after an all-in, then the winner; the
+# showdown strip (components/game/ShowdownStrip) leaves the board in view and this line runs out to the next hand.
+hand-end-line

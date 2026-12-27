@@ -278,7 +278,9 @@ test("serverAnnouncement: 'late_reg_reopened' is shown like 'late_reg_closed'; n
   for (const d of [null, undefined, 'text', {}, { kind: 'late_reg_reopened' }, { message: '' }]) assert.equal(A.serverAnnouncementNotification(d), null);
   // App wires it with no kind filter.
   const app = readSrc('App.jsx');
-  assert.match(app, /socket\.on\('serverAnnouncement', \(data\) => \{\n\s*const notice = serverAnnouncementNotification\(data\);\n\s*if \(notice\) useProgressStore\.getState\(\)\.addNotification\(notice\);\n\s*\}\);/);
+  assert.match(app, /socket\.on\('serverAnnouncement', \(data\) => \{\n\s*const notice = serverAnnouncementNotification\(data\);\n\s*if \(notice\) notifyWithResult\(notice\);[^\n]*\n\s*\}\);/);
+  // 2026-12-27 (owner: the end of a hand) - the same toast, held until the winner of the hand on screen is shown.
+  assert.match(app, /const notifyWithResult = \(n\) => holdUntilResult\(\(\) => useProgressStore\.getState\(\)\.addNotification\(n\)\);/);
   assert.equal((app.match(/'serverAnnouncement'/g) || []).length, 1);
   assert.equal(/\.kind\s*===\s*'late_reg/.test(app), false);
 });
@@ -544,8 +546,9 @@ test("2026-12-08 the toast: the server's \"extended until\" sentence is shown li
 
 test("2026-12-08 rules page: the director's line, in Schedule, for every weekly (automatic, under the switch, an older server); never on the league page; date bumped", () => {
   const LINE = 'The tournament director may close late entry early, reopen it, or extend it past 2:00 PM MT.';
-  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-08');
-  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 8, 2026.');
+  // 2026-12-27 (owner) - bumped again: 20 seconds to act, the away line corrected (tests/broadcast/turnClock.test.mjs).
+  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-27');
+  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 27, 2026.');
   const cases = {
     automatic: switchRaw(), heldOpen: switchRaw({ lateRegOverride: 'open', lateRegExtended: true }),
     extended: switchRaw({ lateRegOverride: 'open', lateRegUntil: EXTENDED, signupClosesAt: EXTENDED }),

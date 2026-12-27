@@ -87,7 +87,12 @@ import { installTournamentRegistry, tournamentCancelledText, useTournamentRegist
 import CareerResultNotice from './components/career/CareerResultNotice';
 import { followJoinToTable } from './services/joinFollow';
 // Sit & Go fix-all F7 — the Game Over line + his own place and prize (pure, probed).
-import { finishOverlay, finishFrameOwnResult, prizeSuffix, tournamentResultFrom } from './utils/tournamentFinish';
+import { finishOverlay, finishFrameOwnResult, prizeSuffix, tournamentResultFrom, frameIsOfTournament, finishShownAs } from './utils/tournamentFinish';
+// 2026-12-27 — a notice that gives a tournament hand away waits for its winner
+// (or, a bust and the finish, until the hand has been on screen).
+import { holdUntilResult, holdUntilWindowEnd, afterSeen } from './store/shownTableStore';
+const notifyWithResult = (n) => holdUntilResult(() => useProgressStore.getState().addNotification(n));
+const notifyAfterHand = (n) => holdUntilWindowEnd(() => useProgressStore.getState().addNotification(n));
 // Sit & Go fix-all C2 — live hand records carry their table's kind (tournament hands are not wallet results).
 import { recordKindStamp } from './utils/handLog';
 // 2026-10-22 — the tournament clock's receipt stamp (the HUD's local tick) and
@@ -912,7 +917,7 @@ function App() {
     const socket = connectToServer();
     const emoteTimeouts = new Set();
     const quickGameTimeouts = new Set();
-    const tournamentTimeouts = new Set();
+    const finishCloseTimers = new Set(); // cancels (afterSeen)
     // Round 6 — one toast per elimination (player + place) and per finished
     // tournament, whichever copy (room broadcast / direct notice) comes first.
     const ELIMINATION_TOAST_DEDUPE_MS = 10_000;
@@ -1531,7 +1536,7 @@ function App() {
     // R2 (APPUI P3) — every toast carries its own title (AchievementPopup used
     // to call EVERY non-achievement toast "Mission Complete!").
     socket.on('achievementUnlocked', (data) => {
-      useProgressStore.getState().addNotification({
+      notifyWithResult({
         type: 'achievement',
         kind: 'achievement_unlocked',
         title: 'Achievement Unlocked!',
@@ -1541,11 +1546,11 @@ function App() {
     });
 
     socket.on('levelUp', (data) => {
-      useProgressStore.getState().setLevelUpData(data);
+      holdUntilResult(() => useProgressStore.getState().setLevelUpData(data));
     });
 
     socket.on('missionComplete', (data) => {
-      useProgressStore.getState().addNotification({
+      notifyWithResult({
         type: 'mission',
         kind: 'mission_complete',
         title: 'Mission Complete!',
@@ -1577,7 +1582,7 @@ function App() {
     // count arrives in playerProgress (C5); an older server only tells us, so
     // re-read the durable state for the count.
     const onScratchCardEarned = () => {
-      useProgressStore.getState().addNotification({
+      notifyWithResult({
         type: 'reward',
         title: 'Scratch Card',
         message: 'You earned a scratch card! Reveal it in the Shop.',
@@ -1610,7 +1615,7 @@ function App() {
     // 'late_reg_reopened'): no kind is filtered out (utils/serverAnnouncement).
     socket.on('serverAnnouncement', (data) => {
       const notice = serverAnnouncementNotification(data);
-      if (notice) useProgressStore.getState().addNotification(notice);
+      if (notice) notifyWithResult(notice); // (2026-12-27: a bust can close late entry)
     });
     socket.on('maintenanceMode', (data) => {
       try { noteMaintenanceMode(!!data?.enabled); } catch { /* ignore */ }
@@ -1693,7 +1698,7 @@ function App() {
     });
     // Batch 5c: staking payout — a player you backed cashed in a tournament.
     const handleStakingPayout = (data) => {
-      useProgressStore.getState().addNotification({
+      notifyAfterHand({
         type: 'reward',
         title: 'Staking Payout',
         message: `Staking payout${data?.sellerName ? ` from ${data.sellerName}` : ''}!`,
@@ -1711,7 +1716,7 @@ function App() {
     const handleStakeRefunded = (data) => {
       const n = Number(data?.amount) || 0;
       const why = STAKE_REFUND_WHY[String(data?.reason || '')] || 'the stake did not go ahead';
-      useProgressStore.getState().addNotification({
+      notifyAfterHand({
         type: 'system',
         title: 'Stake refunded',
         message: `${n > 0 ? `🪙 ${n.toLocaleString()} came back from escrow` : 'Your stake came back from escrow'} — ${why}.`,
@@ -1740,7 +1745,7 @@ function App() {
     // had no client listener, so they fired into the void: tournament bounty,
     // table rebalance/break, friend + table invites, and shop purchase feedback.
     socket.on('bountyAwarded', (data) => {
-      useProgressStore.getState().addNotification({
+      notifyWithResult({
         type: 'tournament',
         title: 'Bounty',
         message: `Bounty collected${data?.eliminated ? ` — knocked out ${data.eliminated}` : ''}!`,
@@ -1864,7 +1869,7 @@ function App() {
     // as an app-wide "Mission Complete!" popup.
     socket.on('insuranceSettled', (data) => {
       const d = Number(data?.delta) || 0;
-      useProgressStore.getState().addNotification({
+      notifyWithResult({
         type: 'mission',
         message: d > 0
           ? `Insurance paid out — protected ${d.toLocaleString()} chips after the bad beat.`
@@ -2240,7 +2245,7 @@ function App() {
       if (awayOf) {
         try { noteTournamentOver({ tournamentId: data.tournamentId, position: data.position, reason: data.reason, handsSatOut: data.handsSatOut, noShow: data.noShow }); } catch { /* best-effort */ }
         if (repeat || !claimOwnEndToast(tid)) return;
-        useProgressStore.getState().addNotification({ type: 'achievement', message: ownLine(awayOf.name), reward: { chips: 0, xp: 0 } });
+        notifyAfterHand({ type: 'achievement', message: ownLine(awayOf.name), reward: { chips: 0, xp: 0 } });
         return;
       }
       if (repeat) return;
@@ -2250,7 +2255,7 @@ function App() {
       // another tab held it).
       if (tid) {
         if (!claimOwnEndToast(tid)) return;
-        useProgressStore.getState().addNotification({ type: 'achievement', message: ownLine(null), reward: { chips: 0, xp: 0 } });
+        notifyAfterHand({ type: 'achievement', message: ownLine(null), reward: { chips: 0, xp: 0 } });
         return;
       }
       // Z9 — the room's copy about HIS busted seat at the table on screen.
@@ -2267,7 +2272,7 @@ function App() {
       } catch { /* best-effort */ }
       if (ownSeated) {
         if (!claimOwnEndToast(ownTid)) return;
-        useProgressStore.getState().addNotification({
+        notifyAfterHand({
           type: 'achievement',
           message: removedHands
             ? satOutRemovedRoomText(null, data?.position, true)
@@ -2276,7 +2281,7 @@ function App() {
         });
         return;
       }
-      useProgressStore.getState().addNotification({
+      notifyAfterHand({
         type: 'achievement',
         message: removedHands
           ? satOutRemovedRoomText(data.playerName, data.position)
@@ -2341,13 +2346,10 @@ function App() {
       // (P-d) as NOT this tournament's (another table this socket also plays)
       // gets a toast instead (an older server's gameState has no such marks:
       // overlay as before).
-      const gsNow = useTableStore.getState().gameState;
-      const marked = !!gsNow && ('isTournament' in gsNow || 'tournamentId' in gsNow);
-      const shownIsThis = !!gsNow && (!marked || (gsNow.isTournament === true
-        && (gsNow.tournamentId == null || !tid || String(gsNow.tournamentId) === tid)));
+      const shownIsThis = frameIsOfTournament(useTableStore.getState().gameState, tid);
       if (!shownIsThis) {
         if ((awayOf || myPlace) && claimFinishedToast(tid) && claimOwnEndToast(tid)) {
-          useProgressStore.getState().addNotification({
+          notifyAfterHand({
             type: 'achievement',
             message: tournamentFinishedText(awayOf ? awayOf.name : (data?.tournamentName || null), myPlace) + prizeSuffix(myPrize),
             reward: { chips: 0, xp: 0 },
@@ -2364,17 +2366,37 @@ function App() {
         // Sit & Go fix-all F7 — at a chip tournament every finisher also sees
         // his own place and prize ("You finished 2nd - +270 chips").
         const overlay = finishOverlay(data, useGameStore.getState().userId);
-        setQuickGameResult({
-          type: 'tournament',
-          winner: winner?.playerName || 'Unknown',
-          message: overlay.message,
-          ownLine: overlay.ownLine,
+        // 2026-12-27 — not over the winning hand: when that hand has been on
+        // screen. It always comes (holdUntilWindowEnd), once; if he is not at
+        // that table any more by then, as a toast. The 8 s count only while
+        // the tab is in front.
+        holdUntilWindowEnd(() => {
+          const as = finishShownAs({
+            onTableScreen: useGameStore.getState().screen === 'table',
+            gameState: useTableStore.getState().gameState,
+            tournamentId: tid,
+          });
+          if (as === 'toast') {
+            useProgressStore.getState().addNotification({
+              type: 'achievement',
+              message: overlay.ownLine ? `${overlay.message} ${overlay.ownLine}` : overlay.message,
+              reward: { chips: 0, xp: 0 },
+            });
+            return;
+          }
+          const result = {
+            type: 'tournament',
+            winner: winner?.playerName || 'Unknown',
+            message: overlay.message,
+            ownLine: overlay.ownLine,
+          };
+          setQuickGameResult(result);
+          const cancel = afterSeen(8000, () => {
+            finishCloseTimers.delete(cancel);
+            setQuickGameResult((r) => (r === result ? null : r));
+          });
+          finishCloseTimers.add(cancel);
         });
-        const t = setTimeout(() => {
-          tournamentTimeouts.delete(t);
-          setQuickGameResult(null);
-        }, 8000);
-        tournamentTimeouts.add(t);
       }
     });
 
@@ -2475,7 +2497,7 @@ function App() {
       // Clear any pending timeouts from inside listeners to prevent leaks
       emoteTimeouts.forEach(clearTimeout); emoteTimeouts.clear();
       quickGameTimeouts.forEach(clearTimeout); quickGameTimeouts.clear();
-      tournamentTimeouts.forEach(clearTimeout); tournamentTimeouts.clear();
+      finishCloseTimers.forEach((cancel) => cancel()); finishCloseTimers.clear();
     };
   }, [overlayConfig]);
 

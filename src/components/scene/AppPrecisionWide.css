@@ -652,6 +652,17 @@ html body .cinematic-table .seat-pod.seat-pod--ring.seat-pod--hero > .seat-pod__
   top: auto;
   bottom: calc(var(--app-hch) * 0.5 + 6px);
 }
+/* (2026-12-27: on a phone held sideways the board is right over his cards and
+   hid the tag: there it is beside them) */
+@media (orientation: landscape) and (max-height: 500px) {
+  html body .cinematic-table .seat-pod.seat-pod--ring.seat-pod--hero > .seat-pod__winner-label {
+    top: 0;
+    bottom: auto;
+    left: calc(var(--app-hcw) * 1.12 + 6px);
+    right: auto;
+    transform: translate(0, -50%);
+  }
+}
 html body .cinematic-table .seat-pod.seat-pod--ring.seat-pod--hero > .seat-pod__action-bubble {
   top: calc(var(--app-hch) * -0.5);
   left: calc(var(--app-hcw) * 1.12 + 44px);
@@ -858,7 +869,16 @@ html body .cinematic-table .seat-pod.seat-pod--ring .seat-pod__action-bubble { f
     top: calc(2px + var(--app-av) / 2) !important;
     left: var(--app-avx) !important;
     transform: translate(-50%, -50%) !important;
+    /* (2026-12-27: over it, not behind it: the avatar is z 3 here, so nobody on
+       a phone held sideways ever saw a hand shown at the table) */
+    z-index: 4 !important;
   }
+  html body .cinematic-table .seat-pod.seat-pod--ring:not(.seat-pod--hero).app-pod-up.app-pod-up .seat-pod__cards .card2d--small:not(.card2d--back) {
+    width: calc(var(--app-av) * 0.68);
+    height: calc(var(--app-av) * 0.98);
+  }
+  /* (2026-12-27: the winner's tag over the next seat's plate, not under it) */
+  html body .cinematic-table .seat-pod.seat-pod--ring.seat-pod--winner:not(.seat-pod--hero) { z-index: 11; }
   /* the dealer button on the avatar's outer top edge (inside the screen) */
   html body .cinematic-table .seat-pod.seat-pod--ring:not(.seat-pod--hero) > .dealer-btn {
     top: 4px !important;
@@ -1207,6 +1227,8 @@ html body .cinematic-table .seat-pod.seat-pod--ring .seat-pod__action-bubble { f
     text-align: center;
     line-height: 14px !important;
   }
+  /* (2026-12-27: no Deal now beside it while a finished hand stays on screen) */
+  html:is(.app-h-so, .app-h-muck):not(.app-h-rabbit) body .hud.cinematic-hud .hud-bottom .app-wait-row > .app-wait-pill:only-child { max-width: 200px; white-space: nowrap !important; }
   /* the hand review fills the band between them and Deal now; the waiting
      line under it steps aside (it was hidden under the sheet), and so does
      the dimmed action row of a showdown (its slider was under the sheet) */

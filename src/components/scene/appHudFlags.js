@@ -19,7 +19,7 @@ const HUD_FLAGS = [
   ['app-h-tnote', '.tournament-sitout-note'],
   ['app-h-toast', '.toast-stack'],
   ['app-h-winner', '.winner-banner'],
-  ['app-h-sd', '.showdown-overlay'],
+  ['app-h-sd', '.showdown-overlay, .showdown-strip'],
   ['app-h-hsp', '.hand-strength-portal'],
   ['app-h-hspplain', '.hand-strength-portal--plain'],
   ['app-h-bomb', '.bomb-pot-banner'],

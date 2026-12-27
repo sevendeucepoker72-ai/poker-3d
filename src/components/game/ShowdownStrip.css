@@ -1,0 +1,162 @@
+/* 2026-12-27 - the showdown strip (ShowdownStrip.jsx) and the line that runs
+   out as the next hand comes. Blue and gold only, no blur, nothing behind it is
+   dimmed: the board stays in plain view above it. */
+.showdown-strip {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  z-index: 200;
+  box-sizing: border-box;
+  width: min(100vw, 560px);
+  max-height: 45vh;
+  display: flex;
+  flex-direction: column;
+  padding: 5px calc(10px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+  border: 1px solid rgba(242, 207, 107, 0.85);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: linear-gradient(180deg, rgb(14, 34, 66), rgb(3, 13, 31));
+  box-shadow: inset 0 1px 0 rgba(255, 246, 200, 0.22), 0 -6px 22px rgba(0, 0, 0, 0.6), 0 0 14px rgba(0, 110, 255, 0.3);
+  color: #dbe7f7;
+  font-family: var(--app-font, inherit);
+  cursor: pointer;
+  pointer-events: auto;
+  animation: sds-in 0.22s ease-out;
+}
+@keyframes sds-in {
+  from { transform: translate(-50%, 24px); opacity: 0; }
+  to { transform: translate(-50%, 0); opacity: 1; }
+}
+
+.sds-head { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; min-height: 20px; margin-bottom: 4px; }
+.sds-title { color: #f2cf6b; font-size: 13px; line-height: 16px; font-weight: 800; font-style: italic; letter-spacing: 0.1em; text-transform: uppercase; }
+/* (the whole strip is the target: the words need no 44 px of their own) */
+.showdown-strip .sds-close {
+  min-height: 0 !important;
+  min-width: 0 !important;
+  margin: 0 0 0 auto;
+  padding: 1px 4px;
+  border: 0;
+  background: none;
+  color: #9fc3e6;
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.showdown-strip .chop-pot-banner {
+  position: static;
+  transform: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+.showdown-strip .chop-pot-banner .chop-pot-title { margin: 0; font-size: 13px; color: #ffe9a8; }
+.showdown-strip .chop-pot-banner .chop-pot-shares { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 12px; color: #dbe7f7; }
+
+.sds-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 5px; }
+.sds-pots, .sds-hands { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+.sds-pot { padding: 3px 8px 4px; border: 1px solid rgba(242, 207, 107, 0.35); border-radius: 10px; background: rgba(242, 207, 107, 0.06); }
+.sds-pot-label { flex: 0 0 auto; color: #f2cf6b; font-size: 11px; line-height: 14px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.sds-win + .sds-win { margin-top: 3px; padding-top: 3px; border-top: 1px solid rgba(242, 207, 107, 0.2); }
+.sds-win-top, .sds-win-hand { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.sds-badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #ffe58a 0%, #f2c14e 50%, #c8942c 100%);
+  color: #2a1d00;
+  font-size: 11px;
+  font-weight: 800;
+}
+.sds-win-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; font-size: 16px; font-weight: 800; }
+.sds-win-amount { flex: 0 0 auto; color: #4ade80; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sds-win-handname { color: #ffe9a8; font-size: 15px; font-weight: 700; }
+
+.sds-cards { flex: 0 0 auto; display: inline-flex; gap: 3px; }
+.sds-cards .mini-card {
+  min-width: 27px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2px 3px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.sds-hand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 2px 8px;
+  min-height: 25px;
+  border: 1px solid rgba(120, 160, 255, 0.22);
+  border-radius: 9px;
+  background: rgba(5, 14, 34, 0.7);
+}
+.sds-hand--won { border-color: rgba(242, 207, 107, 0.55); }
+.sds-hand-name { flex: 0 0 80px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; color: #fff; }
+.sds-hand-eval { flex: 1 1 0; min-width: 0; text-align: right; font-size: 12.5px; line-height: 14px; font-weight: 600; color: #c6d6ec; overflow-wrap: anywhere; }
+.sds-note { flex: 1 0 100%; font-size: 12px; color: #93c5fd; }
+.sds-muck { color: #93c5fd; }
+.sds-waiting { justify-content: center; font-style: italic; font-size: 13px; }
+
+.sds-foot { flex: 0 0 auto; display: flex; justify-content: center; gap: 10px; margin-top: 6px; }
+
+/* A phone held sideways, a tablet, a desktop: the pots on the left, the hands on the right. */
+@media (min-width: 700px) {
+  .showdown-strip { width: min(100vw - 16px, 980px); }
+  .sds-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 8px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .showdown-strip { padding-top: 4px; padding-bottom: calc(5px + env(safe-area-inset-bottom, 0px)); }
+  .sds-head { min-height: 16px; margin-bottom: 2px; }
+  .sds-title { font-size: 12px; line-height: 14px; }
+  .showdown-strip .sds-close { padding: 0 4px; line-height: 14px; }
+  .sds-pots, .sds-hands { gap: 3px; }
+  .sds-pot { padding: 1px 8px 2px; }
+  .sds-win-name, .sds-win-amount { font-size: 14px; }
+  .sds-win-handname { font-size: 13px; }
+  .sds-cards .mini-card { font-size: 13px; line-height: 16px; padding: 1px 3px; min-width: 24px; }
+  .sds-hand { padding: 1px 8px; min-height: 21px; }
+  .sds-hand-name { font-size: 13px; }
+  .sds-hand-eval { font-size: 12px; line-height: 14px; }
+}
+
+/* The table look before 2026-11-25 (the rollback build) on a phone: its Emote
+   rail lay on the strip's words. */
+@media (max-width: 700px) {
+  .hud:not(.cinematic-hud):has(.showdown-strip) .left-rail-btns { visibility: hidden; }
+}
+
+/* The line: full when the winner is shown, gone when the next hand comes. */
+.hand-end-line { flex: 0 0 auto; display: block; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(120, 160, 255, 0.18); }
+.hand-end-line > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #12bdfe, #f2cf6b);
+  transform-origin: left center;
+  animation: hand-end-line linear both;
+}
+@keyframes hand-end-line { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.showdown-strip > .hand-end-line { margin: 0 6px 3px; }
+.hud-waiting-pill { position: relative; }
+.hud-waiting-pill > .hand-end-line { position: absolute; left: 16px; right: 16px; bottom: 4px; height: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .showdown-strip { animation: none; }
+  .hand-end-line { display: none; }
+}

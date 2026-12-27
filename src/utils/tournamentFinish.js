@@ -148,3 +148,28 @@ export function payoutsNote(item) {
   const field = posInt(item.payoutField);
   return field ? `If ${field} play` : '';
 }
+
+/**
+ * 2026-12-27 - is the table in this frame the finished tournament's? A frame
+ * with no marks (an older server) counts as it always did; no frame at all
+ * does not.
+ */
+export function frameIsOfTournament(gs, tournamentId) {
+  if (!gs || typeof gs !== 'object') return false;
+  if (!('isTournament' in gs) && !('tournamentId' in gs)) return true;
+  if (gs.isTournament !== true) return false;
+  const tid = tournamentId === undefined || tournamentId === null || tournamentId === '' ? null : String(tournamentId);
+  return gs.tournamentId === undefined || gs.tournamentId === null || !tid || String(gs.tournamentId) === tid;
+}
+
+/**
+ * 2026-12-27 - the Game Over screen waits until the last hand has been on
+ * screen; by then the player may be somewhere else. 'overlay' = he still looks
+ * at that table (or at the table screen with that table already closed);
+ * 'toast' = he left the table screen, or plays at another table now: the result
+ * is said without covering what he is doing.
+ */
+export function finishShownAs({ onTableScreen, gameState, tournamentId }) {
+  if (!onTableScreen) return 'toast';
+  return !gameState || frameIsOfTournament(gameState, tournamentId) ? 'overlay' : 'toast';
+}

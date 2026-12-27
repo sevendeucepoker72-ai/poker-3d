@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { safeName } from '../../utils/tablePayload';
+import { holdUntilResult } from '../../store/shownTableStore';
 import './SpectatorPredict.css';
 
 // 2026-06-18 — Phase 3c: real, durable, SERVER-AUTHORITATIVE "predict the
@@ -66,11 +67,11 @@ export default function SpectatorPredict({ tableId: tableIdProp, gameState, sock
       showToast(typeof d?.message === 'string' && d.message ? d.message : 'Pick not taken');
     };
     socket.on('predictionError', onPickError);
-    const onResult = ({ winnerSeat, correct, stats: s }) => {
+    const onResult = ({ winnerSeat, correct, stats: s }) => holdUntilResult(() => {
       setResult({ winner: winnerSeat, correct });
       if (s) setStats(s);
       showToast(correct ? 'Correct! +1 streak' : 'Wrong — streak reset');
-    };
+    });
     socket.on('predictionStats', onStats);
     socket.on('spectatorResult', onResult);
     if (socket.connected) socket.emit('getPredictionStats');

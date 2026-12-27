@@ -280,8 +280,9 @@ test('rules: date bumped, every section kept, text plain ASCII, no 15-minute del
   // 2026-11-26 (owner orders 2026-11-25) - bumped again: the sit-out limit (FIX 2) and short-table (FIX 1) lines.
   // 2026-12-06 (owner) - bumped again: late entry open until at least 1:00 PM, then closes at the last seat place.
   // 2026-12-08 (owner) - bumped again: the director's late-entry switch line (tests/broadcast/lateRegSwitch.test.mjs).
-  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-08');
-  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 8, 2026.');
+  // 2026-12-27 (owner) - bumped again: 20 seconds to act, the away line corrected (tests/broadcast/turnClock.test.mjs).
+  assert.equal(R.QUALIFIER_RULES_UPDATED, '2026-12-27');
+  assert.equal(R.rulesUpdatedLine(), 'Updated Dec 27, 2026.');
   const headings = R.QUALIFIER_RULES.map((s) => s.heading);
   for (const h of ['About the qualifier', 'Who can play', 'Schedule', 'Re-entries', 'Absent at the start', 'Structure',
     'Blinds and antes', 'Seating', 'Bubble and ties', 'Prizes', 'Disconnects and time to act', 'If something goes wrong',

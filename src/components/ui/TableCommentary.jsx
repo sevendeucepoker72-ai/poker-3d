@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useThrottle } from '../../hooks/useThrottle';
+import { holdUntilResult } from '../../store/shownTableStore';
 import './TableCommentary.css';
 
 const MAX_ENTRIES = 40;
@@ -51,7 +52,8 @@ export default function TableCommentary({ socket, gameState: gameStateRaw, visib
   // Listen for LLM commentary from server
   useEffect(() => {
     if (!socket) return;
-    const handler = ({ text, type }) => addEntry(text, type || 'llm');
+    // (2026-12-27: a dealer line can name the winner - it waits for the board)
+    const handler = ({ text, type }) => holdUntilResult(() => addEntry(text, type || 'llm'));
     socket.on('tableCommentary', handler);
     return () => socket.off('tableCommentary', handler);
   }, [socket]);

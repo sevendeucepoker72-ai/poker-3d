@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTableStore, liveTableIds } from '../../store/tableStore';
+import { useShownTableStore } from '../../store/shownTableStore';
 import { useGameStore } from '../../store/gameStore';
 // APP Precision package 5: glass tabs in the table skin (classes only in skin builds)
 import { cinematicEnabled } from '../scene/cinematicSkin';
@@ -164,6 +165,8 @@ export const OPEN_TABLE_PICKER_EVENT = 'poker:open-table-picker';
 export default function MultiTableTabs() {
   const activeTables = useTableStore((s) => s.activeTables);
   const currentTableId = useTableStore((s) => s.currentTableId);
+  // (2026-12-27: the table on screen names the street it shows)
+  const shownPhase = useShownTableStore((s) => s.gameState?.phase);
   const switchActiveTable = useTableStore((s) => s.switchActiveTable);
   const leaveAdditionalTable = useTableStore((s) => s.leaveAdditionalTable);
   const joinAdditionalTable = useTableStore((s) => s.joinAdditionalTable);
@@ -215,7 +218,7 @@ export default function MultiTableTabs() {
           const isYourTurn = tableData?.gameState?.activeSeatIndex === tableData?.gameState?.yourSeat
             && tableData?.gameState?.yourSeat >= 0;
           const tableName = tableData?.gameState?.tableName || 'Table';
-          const phase = tableData?.gameState?.phase || '';
+          const phase = (isActive && tableData?.gameState ? shownPhase : tableData?.gameState?.phase) || '';
 
           return (
             <div

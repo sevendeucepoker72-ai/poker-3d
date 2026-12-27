@@ -1,5 +1,5 @@
 import { useProgressStore } from '../../store/progressStore';
-import { useTableStore } from '../../store/tableStore';
+import { useShownTableStore } from '../../store/shownTableStore';
 import './Progression.css';
 
 const ACTIVE_PHASES = new Set(['PreFlop', 'Flop', 'Turn', 'River', 'Showdown']);
@@ -7,10 +7,12 @@ const ACTIVE_PHASES = new Set(['PreFlop', 'Flop', 'Turn', 'River', 'Showdown']);
 export default function LevelUpPopup() {
   const levelUpData = useProgressStore((s) => s.levelUpData);
   const clearLevelUp = useProgressStore((s) => s.clearLevelUp);
-  const gamePhase = useTableStore((s) => s.gameState?.phase);
+  const gamePhase = useShownTableStore((s) => s.gameState?.phase);
+  // 2026-12-27 — nor over the winning hand while everybody is still reading it
+  const popupsOk = useShownTableStore((s) => s.popupsOk);
 
   // Defer the popup until the hand is over so it never blocks player actions
-  if (!levelUpData || ACTIVE_PHASES.has(gamePhase)) return null;
+  if (!levelUpData || ACTIVE_PHASES.has(gamePhase) || !popupsOk) return null;
 
   return (
     <div className="levelup-overlay" onClick={clearLevelUp}>

@@ -306,6 +306,11 @@ export function normalizeQualifierItem(raw) {
     // Absent (today's server) = null, and nothing says either rule.
     sitOutLimitHands: posInt(raw.sitOutLimitHands),
     minTablePlayers: posInt(raw.minTablePlayers),
+    // 2026-12-27 (owner: 20 seconds to act instead of 30) — the turn clock a
+    // newer poker-server runs at a tournament table, for the rules page only
+    // (the table's own countdown follows gameState.turnTimeout). Absent = null:
+    // the rules keep today's 30-second line.
+    turnSeconds: posInt(raw.turnSeconds),
     // 2026-10-24 (owner 2026-10-23: "Fix both") — the live late-entry state from a
     // newer poker-server: lateRegOpen (true / false while running; null = the
     // server does not say, e.g. today's server or not running), when and why it

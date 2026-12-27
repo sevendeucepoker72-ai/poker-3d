@@ -1,7 +1,7 @@
 import { memo, useMemo } from 'react';
 import PokerTable2D from './PokerTable2D';
 import { useGameStore } from '../../store/gameStore';
-import { useTableStore } from '../../store/tableStore';
+import { useShownTableStore } from '../../store/shownTableStore';
 
 /*
  * Screen-reader mirror of the 3D/2D canvas.
@@ -51,8 +51,9 @@ function describeCard(card) {
 function ScreenReaderMirror() {
   // Hole cards — server-authoritative (gameState.yourCards) falls back to
   // client-side dealer animation (seatCards[yourSeat]).
-  const gameState = useTableStore((s) => s.gameState);
-  const mySeat = useTableStore((s) => s.mySeat);
+  // (2026-12-27: what the table shows, not a result the board has not reached)
+  const gameState = useShownTableStore((s) => s.gameState);
+  const mySeat = useShownTableStore((s) => s.mySeat);
   const seatCards = useGameStore((s) => s.seatCards);
   const communityCards = useGameStore((s) => s.communityCards);
 

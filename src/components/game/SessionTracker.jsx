@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useTableStore } from '../../store/tableStore';
+import { useShownTableStore } from '../../store/shownTableStore';
 import { getSocket } from '../../services/socketService';
 import {
   createSessionLedger, observeSessionFrame, creditSessionRebuy, rebuySessionTarget,
@@ -11,8 +12,9 @@ import './SessionTracker.css';
 // menuSlot (APP Precision skin only): a DOM node in the table menu; the
 // session result is ALSO drawn there (phones hide the corner pill).
 export default function SessionTracker({ menuSlot = null }) {
-  const gameState = useTableStore((s) => s.gameState);
-  const mySeat = useTableStore((s) => s.mySeat);
+  // (2026-12-27: his stack as the table shows it: the winnings with the winner)
+  const gameState = useShownTableStore((s) => s.gameState);
+  const mySeat = useShownTableStore((s) => s.mySeat);
   const activeTables = useTableStore((s) => s.activeTables);
   const connected = useTableStore((s) => s.connected);
 

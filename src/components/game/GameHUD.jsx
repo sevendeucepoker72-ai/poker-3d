@@ -64,6 +64,11 @@ import { useEquityWorker } from '../../hooks/useEquityWorker';
 import { getSocket, subscribeConnectionStatus } from '../../services/socketService';
 import { reportPlayRefusal, notePlayAttempt } from '../../services/playRefusal';
 import { useTimerStore, serverNow } from '../../store/timerStore';
+// 2026-12-27 — the table as it is SHOWN (the end of a hand, street by street)
+import { useShownTableStore, holdUntilResult, holdUntilWindowEnd, handWindowLeftMs } from '../../store/shownTableStore';
+import { handRecordsForShown, timesHandEnd, winningFive } from '../../utils/handEndReveal';
+import { fullTurnSeconds, turnSecondsLeft, hintFadeTimes, TURN_FALLBACK_MS } from '../../utils/turnClock';
+import ShowdownStrip, { HandEndLine } from './ShowdownStrip';
 // 2026-10-10 (S2) — a LIVE tournament seat is kept in play (absent) when the
 // player leaves the table screen; he is told so first and returns from the lobby.
 import {
@@ -222,6 +227,8 @@ const ACTION_ERROR_TEXT = {
   server_restarting: 'Server is restarting — try again in a moment.',
   sit_out_limit: 'You were sitting out for a while, so your seat was released and your chips went back to your balance.',
 };
+// 2026-12-27 — the line under the table while the board of an all-in comes out.
+const RUNOUT_TEXT = 'All in. Dealing the rest of the board...';
 // The fixed-limit variants (the server's bettingStructure 'fixed-limit').
 const FIXED_LIMIT_VARIANT = /^(seven-card-stud|seven-card-stud-hi-lo|razz|triple-draw)$/;
 
@@ -295,9 +302,15 @@ export default function GameHUD() {
   const [sessionMenuSlot, setSessionMenuSlot] = useState(null);
 
   // Game state slice — re-renders only when one of these values changes
-  const gameState = useTableStore((s) => s.gameState);
+  // 2026-12-27 (owner: people can't see what happened at the end of a hand) —
+  // the HUD draws the SHOWN table: the server's frame itself, except in the
+  // first seconds after a tournament hand ends (store/shownTableStore.js). An
+  // action is always built from tableStore's own state.
+  const gameState = useShownTableStore((s) => s.gameState);
+  const mySeat = useShownTableStore((s) => s.mySeat);
+  const isSpectating = useShownTableStore((s) => s.isSpectating);
+  const handWindowOpen = useShownTableStore((s) => s.open);
   const {
-    mySeat,
     sendAction,
     startHand,
     leaveTable,
@@ -308,7 +321,6 @@ export default function GameHUD() {
     toggleSitOut,
     setSitOut,
     currentTableId,
-    isSpectating,
     stopSpectating,
     selectedDiscards,
     toggleDiscard,
@@ -319,7 +331,6 @@ export default function GameHUD() {
     requestRabbitHunt,
   } = useTableStore(
     useShallow((s) => ({
-      mySeat: s.mySeat,
       sendAction: s.sendAction,
       startHand: s.startHand,
       leaveTable: s.leaveTable,
@@ -330,7 +341,6 @@ export default function GameHUD() {
       toggleSitOut: s.toggleSitOut,
       setSitOut: s.setSitOut,
       currentTableId: s.currentTableId,
-      isSpectating: s.isSpectating,
       stopSpectating: s.stopSpectating,
       selectedDiscards: s.selectedDiscards,
       toggleDiscard: s.toggleDiscard,
@@ -353,7 +363,9 @@ export default function GameHUD() {
     return typeof e === 'number' && Number.isFinite(e) ? Math.round(Math.max(0, Math.min(100, e))) : null;
   });
   const emotes = useTableStore((s) => s.emotes);
-  const handHistories = useTableStore((s) => s.handHistories);
+  // (2026-12-27 — the record of the hand on screen waits for its winner)
+  const allHandHistories = useTableStore((s) => s.handHistories);
+  const handHistories = useMemo(() => handRecordsForShown(allHandHistories, { gameState }), [allHandHistories, gameState]);
 
   // Sound effects
   const { playSound } = useSoundEffects();
@@ -362,8 +374,10 @@ export default function GameHUD() {
   const [raiseAmount, setRaiseAmount] = useState(0);
   const [showRaisePanel, setShowRaisePanel] = useState(false);
 
-  // Timer state (local countdown derived from server timestamp)
-  const [timeLeft, setTimeLeft] = useState(30);
+  // Timer state (local countdown derived from server timestamp). 2026-12-27 —
+  // the seconds belong to ONE turn (`key`): a new turn shows its whole length
+  // until its first tick, never the last turn's number or a fixed 30.
+  const [clockTick, setClockTick] = useState({ key: '', left: 0 });
   const timerRef = useRef(null);
   const timerWarningPlayed = useRef(false);
   const setTurnTiming  = useTimerStore((s) => s.setTurnTiming);
@@ -372,6 +386,13 @@ export default function GameHUD() {
   // Showdown overlay state
   const [showShowdown, setShowShowdown] = useState(false);
   const showdownTimerRef = useRef(null);
+  // 2026-12-27 — the hand whose showdown strip was put away (by a tap, or by the
+  // Quick Showdown time): a later frame of the same hand does not bring it back.
+  const showdownPutAwayRef = useRef(null);
+  const putShowdownAway = useCallback(() => {
+    showdownPutAwayRef.current = useShownTableStore.getState().handKey;
+    setShowShowdown(false);
+  }, []);
 
   // Tournament spectator state
   const [tournamentSpectator, setTournamentSpectator] = useState(null); // {tournamentId, tableId, tableIds, status}
@@ -392,7 +413,19 @@ export default function GameHUD() {
       // 2026-11-26 (owner FIX 2) — `reason` 'sat_out_limit' + `handsSatOut`:
       // removed for sitting out (the banner says why; absent = a bust).
       // Review fix: + `noShow` (a league entrant who had not played a hand, removed when late entry closed).
-      setEliminatedPosition({ position: data.position, totalPlayers: data.totalPlayers, prize: data.prize, reason: data.reason, handsSatOut: data.handsSatOut, noShow: data.noShow });
+      // 2026-12-27 — his own bust screen waits until the hand that busted him
+      // has been on screen (holdUntilWindowEnd always runs it, once). Told
+      // while he already plays or watches another table by then: not here.
+      const showBust = () => {
+        if (eliminationShownElsewhere(useTableStore.getState().gameState, data)) return;
+        setEliminatedPosition({ position: data.position, totalPlayers: data.totalPlayers, prize: data.prize, reason: data.reason, handsSatOut: data.handsSatOut, noShow: data.noShow });
+        setTournamentSpectator({
+          tournamentId: data.tournamentId,
+          tableId: data.tableId,
+          tableIds: data.tableIds,
+          status: data.status,
+        });
+      };
       // Sit & Go fix-all C2 — his chip result for the bankroll graph (in memory).
       try {
         const tid = data && data.tournamentId != null ? String(data.tournamentId) : null;
@@ -400,12 +433,7 @@ export default function GameHUD() {
         const r = tournamentResultFrom({ tournamentId: tid, place: data.position, prize: data.prize }, item);
         if (r) useProgressStore.getState().noteTournamentResult(r);
       } catch { /* best-effort */ }
-      setTournamentSpectator({
-        tournamentId: data.tournamentId,
-        tableId: data.tableId,
-        tableIds: data.tableIds,
-        status: data.status,
-      });
+      holdUntilWindowEnd(showBust);
     };
     socket.on('spectatingTournament', specHandler);
     socket.on('eliminatedToSpectator', elimHandler);
@@ -1246,8 +1274,12 @@ export default function GameHUD() {
 
   // Winning card indices for glow effect during showdown/hand complete
   const isShowdownPhase = phase === 'Showdown' || phase === 'HandComplete';
-  const winningCardIndices = isShowdownPhase && handStrength && handStrength.bestFive.length > 0
-    ? getWinningCardIndices(yourCards, communityCards, handStrength.bestFive)
+  // 2026-12-27 — at a table that times the end of a hand the gold edge is on the
+  // WINNER's five cards (it was on his own best five, won or lost).
+  const paidFive = timesHandEnd(gameState) ? winningFive(gameState.handResult, yourSeat) : null;
+  const goldFive = paidFive || handStrength?.bestFive || [];
+  const winningCardIndices = isShowdownPhase && goldFive.length > 0
+    ? getWinningCardIndices(yourCards, communityCards, goldFive)
     : null;
 
   // Pot odds calculation — gameplay audit F126: on the EFFECTIVE call and pot
@@ -1977,13 +2009,16 @@ export default function GameHUD() {
       setWinnerBanner({ lines });
       setWinnerBannerFading(false);
       if (winnerBannerTimerRef.current) clearTimeout(winnerBannerTimerRef.current);
+      // 2026-12-27 — at a table that times the end of a hand the banner stays
+      // until then (it fades as the window closes); else 3.5 s as before.
+      const windowMs = handWindowLeftMs();
       winnerBannerTimerRef.current = setTimeout(() => {
         setWinnerBannerFading(true);
         setTimeout(() => {
           setWinnerBanner(null);
           setWinnerBannerFading(false);
         }, 600);
-      }, 3500);
+      }, windowMs > 0 ? Math.max(1200, windowMs - 600) : 3500);
     }
     return () => {
       if (winnerBannerTimerRef.current) clearTimeout(winnerBannerTimerRef.current);
@@ -2017,6 +2052,10 @@ export default function GameHUD() {
         actions: myActions,
         handId: gameState?.handId || gameState?.handNumber,
         raiseCount,
+        // (2026-12-27: the seat this hand was played in: the server may have
+        // made him a spectator before the board was out)
+        yourSeat,
+        isSpectator: isSpectating || gameState?.isSpectator === true,
       });
       // 2026-04-22 audit fix: do NOT write mySeat.chips into the wallet.
       // mySeat.chips is the on-table stack (buy-in minus losses plus
@@ -2041,13 +2080,16 @@ export default function GameHUD() {
       handResult.showdownHands &&
       handResult.showdownHands.length > 0
     ) {
-      setShowShowdown(true);
+      // 2026-12-27 — where the server times the end of a hand the result stays
+      // until then (the owner: 5 s or less was too fast); put away by a tap, it
+      // stays away for that hand (a new frame of it no longer re-opens it).
+      const { handKey } = useShownTableStore.getState();
+      const windowMs = handWindowLeftMs();
+      if (!handKey || showdownPutAwayRef.current !== handKey) setShowShowdown(true);
       // Auto-dismiss: 1.5s if quick showdown, else 5s (#13)
-      const showdownDelay = quickShowdown ? 1500 : 5000;
+      const showdownDelay = quickShowdown ? 1500 : (windowMs > 0 ? windowMs : 5000);
       if (showdownTimerRef.current) clearTimeout(showdownTimerRef.current);
-      showdownTimerRef.current = setTimeout(() => {
-        setShowShowdown(false);
-      }, showdownDelay);
+      showdownTimerRef.current = setTimeout(putShowdownAway, showdownDelay);
     } else if (phase !== 'Showdown' && phase !== 'HandComplete') {
       // New hand started — clear immediately so it can't block action buttons
       setShowShowdown(false);
@@ -2067,11 +2109,11 @@ export default function GameHUD() {
     return () => {
       if (showdownTimerRef.current) clearTimeout(showdownTimerRef.current);
     };
-  }, [phase, handResult, quickShowdown]);
+  }, [phase, handResult, quickShowdown, putShowdownAway]);
 
   // Sync server turn timestamp to shared timer store (for all seat pod rings)
   const serverTurnStartedAt = gameState?.turnStartedAt || 0;
-  const serverTurnTimeout   = gameState?.turnTimeout || 30000;
+  const serverTurnTimeout   = gameState?.turnTimeout || TURN_FALLBACK_MS;
   // Gameplay audit G169 (2026-10-21) — in a draw round the hero's clock is the
   // server's DRAW clock (drawStartedAt + drawTimeout) while he still owes a
   // draw; the betting clock in turnStartedAt belongs to whoever closed the
@@ -2079,8 +2121,11 @@ export default function GameHUD() {
   const clockOn = drawClockKnown ? isMyDraw : isMyTurn;
   const clockStart = drawClockKnown ? gameState.drawStartedAt : serverTurnStartedAt;
   const clockTimeout = drawClockKnown
-    ? ((typeof gameState?.drawTimeout === 'number' && gameState.drawTimeout > 0) ? gameState.drawTimeout : 30000)
+    ? ((typeof gameState?.drawTimeout === 'number' && gameState.drawTimeout > 0) ? gameState.drawTimeout : TURN_FALLBACK_MS)
     : serverTurnTimeout;
+  // 2026-12-27 — the countdown of THIS turn (see clockTick)
+  const clockKey = clockOn ? `${clockStart}|${clockTimeout}` : '';
+  const timeLeft = clockKey && clockTick.key === clockKey ? clockTick.left : fullTurnSeconds(clockTimeout);
   useEffect(() => {
     if (serverTurnStartedAt > 0) {
       setTurnTiming(serverTurnStartedAt, serverTurnTimeout);
@@ -2105,17 +2150,10 @@ export default function GameHUD() {
 
       const tick = () => {
         timerStartedRef.current = true;
-        // Require a real server timestamp; skip ticks before reconnect settles.
-        if (!clockStart || !clockTimeout) {
-          setTimeLeft(Math.ceil((clockTimeout || 30000) / 1000));
-          return;
-        }
         // R2 (P3) — on the SERVER's clock (_serverTs offset), not the device's.
-        const elapsed = serverNow() - clockStart;
-        const timeoutSec = Math.max(1, Math.ceil(clockTimeout / 1000));
-        const rawRemaining = Math.ceil((clockTimeout - elapsed) / 1000);
-        const remaining = Math.max(0, Math.min(timeoutSec, rawRemaining));
-        setTimeLeft(remaining);
+        // (No server timestamp yet, a reconnect settling: the whole turn.)
+        const remaining = turnSecondsLeft({ startedAt: clockStart, timeoutMs: clockTimeout, now: serverNow() });
+        setClockTick({ key: clockKey, left: remaining });
         if (remaining <= 0) {
           clearInterval(timerRef.current);
         }
@@ -2127,13 +2165,12 @@ export default function GameHUD() {
         if (timerRef.current) clearInterval(timerRef.current);
       };
     } else {
-      setTimeLeft(30);
       if (timerRef.current) {
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
     }
-  }, [clockOn, clockStart, clockTimeout]);
+  }, [clockOn, clockStart, clockTimeout, clockKey]);
 
   // Execute auto-action when it becomes your turn
   useEffect(() => {
@@ -2255,8 +2292,10 @@ export default function GameHUD() {
     };
   }, [showAllInConfirm, isMyTurn]);
 
-  // Hotkey-hints fade manager: reset on each new turn, begin fade after 24s,
-  // fully hide at 30s. Cleans up on unmount or turn change.
+  // Hotkey-hints fade manager: reset on each new turn, begin the fade at 80% of
+  // the turn, fully hide at its end (2026-12-27 — of the REAL turn length: at
+  // 24 s / 30 s they never faded on a 20 s turn). Cleans up on unmount or turn change.
+  const { fadeAt: hintFadeAt, goneAt: hintGoneAt } = hintFadeTimes(clockTimeout);
   useEffect(() => {
     if (!isMyTurn) {
       setHotkeyHintsVisible(true);
@@ -2265,13 +2304,13 @@ export default function GameHUD() {
     }
     setHotkeyHintsVisible(true);
     setHotkeyHintsFading(false);
-    const fadeStart = setTimeout(() => setHotkeyHintsFading(true), 24000);
-    const hideEnd = setTimeout(() => setHotkeyHintsVisible(false), 30000);
+    const fadeStart = setTimeout(() => setHotkeyHintsFading(true), hintFadeAt);
+    const hideEnd = setTimeout(() => setHotkeyHintsVisible(false), hintGoneAt);
     return () => {
       clearTimeout(fadeStart);
       clearTimeout(hideEnd);
     };
-  }, [isMyTurn]);
+  }, [isMyTurn, hintFadeAt, hintGoneAt]);
 
   // Timer warning sound when < 5 seconds — gated on the timeLeft VALUE that
   // last played rather than a 900ms timer (which was racing with the 1s tick
@@ -2885,7 +2924,8 @@ export default function GameHUD() {
         }];
         return;
       }
-      showMuckedEntry({ playerName, cards });
+      // (2026-12-27: not while the board of an all-in is still coming out)
+      holdUntilResult(() => showMuckedEntry({ playerName, cards }));
     };
     socket.on('muckedHandRevealed', handler);
     return () => socket.off('muckedHandRevealed', handler);
@@ -3142,7 +3182,7 @@ export default function GameHUD() {
     setTimeBankLeft(timeBankRef.current);
     setTimeBankActive(true);
     // Add bank time to countdown
-    setTimeLeft(prev => prev + bankTime);
+    setClockTick(prev => ({ ...prev, left: prev.left + bankTime }));
     // Deactivate after bank time used up
     setTimeout(() => setTimeBankActive(false), bankTime * 1000);
   }, [timeBankActive]);
@@ -3602,7 +3642,10 @@ export default function GameHUD() {
     setScreen(via);
   }, [tournamentLeaveVia, gameState, leaveTable, setScreen]);
 
-  const isWaiting = phase === 'WaitingForPlayers' || phase === 'HandComplete';
+  // 2026-12-27 — the board of an all-in is coming out (the hand is over on the
+  // server): nobody acts, so the waiting line, never the betting bar.
+  const runoutOn = gameState?.runoutReveal === true;
+  const isWaiting = phase === 'WaitingForPlayers' || phase === 'HandComplete' || runoutOn;
   // 2026-10-22 — the server's OPTIONAL tournament clock (null / absent on a
   // cash table and on an older server: then nothing below changes). A held
   // tournament table (prestart, break, director pause) shows why instead of
@@ -3681,7 +3724,7 @@ export default function GameHUD() {
   // Timer percentage for circular indicator
   // R2 (P3) — against the table's real turn length (fast mode is shorter).
   // G169 — the clock on screen (the draw clock in a draw round).
-  const turnSecs = Math.max(1, Math.ceil((clockTimeout || 30000) / 1000));
+  const turnSecs = fullTurnSeconds(clockTimeout);
   const timerPct = (timeLeft / turnSecs) * 100;
   const timerDanger = timeLeft <= 5;
 
@@ -3734,6 +3777,29 @@ export default function GameHUD() {
   // panel while that panel is open; with the skin off it is unchanged.
   const chopBannerShown = !!(gameState?.isChoppedPot && gameState?.chopDetails && (phase === 'Showdown' || phase === 'HandComplete'));
   const showdownOverlayOpen = !!(showShowdown && handResult && handResult.showdownHands && handResult.showdownHands.length > 0);
+  // (rows of the showdown strip)
+  const shownHandRows = showdownOverlayOpen
+    ? handResult.showdownHands.filter(h => Array.isArray(h.holeCards) && h.holeCards.length > 0) : [];
+  const showdownWinRow = (key, winner, name, amount) => ({
+    key,
+    name,
+    badge: 'WINNER',
+    handName: winner?.handName || '',
+    amount: Number(amount) || 0,
+    cards: winner?.bestFiveCards && winner.bestFiveCards.length > 0
+      ? winner.bestFiveCards.map((c) => renderMiniCard(c, true)) : null,
+  });
+  const muckButtons = (
+    <>
+      <button className="show-muck-btn show-muck-btn--show" onClick={(e) => {
+        e.stopPropagation();
+        // F21 — shown now only if the hand is over, else at its end.
+        requestShowHand();
+        setShowMuckButton(false);
+      }}>Show Hand</button>
+      <button className="show-muck-btn show-muck-btn--muck" onClick={(e) => { e.stopPropagation(); setShowMuckButton(false); }}>Muck</button>
+    </>
+  );
   const renderChopBanner = (extraClass) => (
     <div className={`chop-pot-banner${extraClass ? ` ${extraClass}` : ''}`}>
       <div className="chop-pot-title">Split Pot!</div>
@@ -4961,7 +5027,7 @@ export default function GameHUD() {
               {tournamentHeld ? (
                 <TournamentHeldBanner clock={tournamentClock} />
               ) : (
-              <span className={[cinematicEnabled ? 'app-wait-pill' : '', handForHandWaiting ? 'hud-hfh-waiting' : ''].filter(Boolean).join(' ') || undefined} style={{
+              <span className={['hud-waiting-pill', cinematicEnabled ? 'app-wait-pill' : '', handForHandWaiting ? 'hud-hfh-waiting' : ''].filter(Boolean).join(' ')} style={{
                 display: 'inline-flex', alignItems: 'center', gap: 8,
                 padding: '6px 14px', borderRadius: 999,
                 background: 'rgba(120, 160, 255,0.08)', color: '#ffd24a',
@@ -4971,11 +5037,18 @@ export default function GameHUD() {
                 <span className="hud-waiting-dot" aria-hidden="true" />
                 {/* 2026-11-26 (owner FIX 1) — a short table held for balancing says so. */}
                 {/* 2026-12-08 — hand-for-hand on: the table's banner (no pop-up after the first). */}
-                {handForHandWaiting || (shortTableHeld ? SHORT_TABLE_WAITING_TEXT : (phase === 'HandComplete' ? 'Starting next hand…' : 'Waiting for players…'))}
+                {runoutOn ? RUNOUT_TEXT : (
+                  <>{handForHandWaiting || (shortTableHeld ? SHORT_TABLE_WAITING_TEXT : (phase === 'HandComplete' ? 'Starting next hand…' : 'Waiting for players…'))}</>
+                )}
+                {/* 2026-12-27 — how long this hand stays on screen */}
+                {handWindowOpen && !runoutOn && <HandEndLine />}
               </span>
               )}
               {/* (FIX 1: no Deal now on a held short table either — the server deals it.
                   2026-12-08: nor while hand-for-hand holds the table.) */}
+              {/* (2026-12-27: nor while a finished tournament hand is still on
+                  screen: one tap would skip it for the whole table.) */}
+              {!handWindowOpen && (<>
               {!tournamentHeld && !shortTableHeld && !handForHandWaiting && (
               <button
                 className="action-btn deal"
@@ -4990,6 +5063,7 @@ export default function GameHUD() {
                 Deal now
               </button>
               )}
+              </>)}
             </div>
           ) : hasDrawPhase && isDrawPhase ? (
             /* Draw Phase — gameplay audit F134 / G169 (2026-10-21): the draw
@@ -5513,114 +5587,52 @@ export default function GameHUD() {
       )}
 
       {/* Showdown Results Overlay */}
-      {showShowdown && handResult && handResult.showdownHands && handResult.showdownHands.length > 0 && (
-        <div className="showdown-overlay" onClick={() => setShowShowdown(false)}>
-          <div className="showdown-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="showdown-title">Showdown</div>
-            {/* APP Precision: the Split Pot banner's place while this panel is open. */}
-            {cinematicEnabled && chopBannerShown && renderChopBanner('app-chop-in-panel')}
-
-            {/* Winners — per-pot if available, otherwise totals */}
-            {/* F19 / F20 — per pot only when every pot with chips names its winners. */}
-            {perPotUsable(handResult) ? (
-              handResult.potBreakdown.map((pot, pi) => (
-                <div key={pi} className="showdown-pot-section">
-                  <div className="showdown-pot-label">{safeName(pot?.name, '') || 'Main Pot'}</div>
-                  {potWinnerRows(pot).map((wa, wi) => {
-                    const winnerInfo = handResult.winners.find(w => w.seatIndex === wa.seatIndex);
-                    return (
-                      <div key={wi} className="showdown-winner-row">
-                        <div className="showdown-winner-badge">WIN</div>
-                        <div className="showdown-player-name showdown-winner-name">
-                          {safeName(winnerInfo?.playerName, '') || `Seat ${wa.seatIndex + 1}`}
-                        </div>
-                        {winnerInfo?.handName && <div className="showdown-hand-name">{winnerInfo.handName}</div>}
-                        <div className="showdown-chips-won">+{(Number(wa.amount) || 0).toLocaleString()} chips</div>
-                        {winnerInfo?.bestFiveCards && winnerInfo.bestFiveCards.length > 0 && (
-                          <div className="showdown-best-cards">
-                            {winnerInfo.bestFiveCards.map((c) => renderMiniCard(c, true))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))
-            ) : (
-              handResult.winners.map((winner) => (
-                <div key={winner.seatIndex} className="showdown-winner-row">
-                  <div className="showdown-winner-badge">WINNER</div>
-                  <div className="showdown-player-name showdown-winner-name">
-                    {safeName(winner.playerName, 'Player')}
-                  </div>
-                  <div className="showdown-hand-name">{winner.handName}</div>
-                  <div className="showdown-chips-won">+{winner.chipsWon.toLocaleString()} chips</div>
-                  {winner.bestFiveCards && winner.bestFiveCards.length > 0 && (
-                    <div className="showdown-best-cards">
-                      {winner.bestFiveCards.map((c) => renderMiniCard(c, true))}
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-
-            {/* All showdown hands — skip rows whose holeCards haven't
-                hydrated yet (client may receive the showdown envelope before
-                the encrypted cards are decrypted). Variant-aware eval.
-                If EVERY hand is still unhydrated we show a placeholder so the
-                overlay doesn't look broken. */}
-            <div className="showdown-hands">
-              {handResult.showdownHands.filter(h => Array.isArray(h.holeCards) && h.holeCards.length > 0).length === 0 && (
-                <div
-                  className="showdown-hand-row"
-                  style={{ opacity: 0.7, fontStyle: 'italic', justifyContent: 'center', padding: '16px 0' }}
-                >
-                  Waiting for cards to reveal…
-                </div>
-              )}
-              {handResult.showdownHands.filter(h => Array.isArray(h.holeCards) && h.holeCards.length > 0).map((hand) => {
-                const isWinner = winnerSeatSet.has(hand.seatIndex);
-                // Gameplay audit F128 (2026-10-21) — the client's detailed name
-                // only where its evaluator ranks like the server (Hold'em,
-                // Pineapple, Omaha); Short Deck / Omaha Hi-Lo / Stud / Draw
-                // show the server's name (it is the hand that was paid).
-                const detailedName = showdownRowHandName(hand, communityCards, gameState, evaluateHandStrength);
-                return (
-                  <div
-                    key={hand.seatIndex}
-                    className={`showdown-hand-row ${isWinner ? 'showdown-hand-winner' : 'showdown-hand-loser'}`}
-                  >
-                    <div className="showdown-hand-player">{safeName(hand.playerName, 'Player')}</div>
-                    <div className="showdown-hand-cards">
-                      {/* Hole cards */}
-                      <span className="showdown-hole-label">Hole:</span>
-                      {hand.holeCards.map((c) =>
-                        renderMiniCard(c, isInBestFive(c, hand.bestFiveCards))
-                      )}
-                    </div>
-                    <div className="showdown-hand-eval">
-                      {detailedName}
-                    </div>
-                    {/* Sit & Go fix-all F20 — his own losing hand was mucked:
-                        only he sees it. */}
-                    {hand.seatIndex === yourSeat && ownHandMucked(handResult, yourSeat) && (
-                      <div className="showdown-own-mucked" style={{ fontSize: '0.72rem', color: '#93c5fd' }}>{OWN_MUCKED_TEXT}</div>
-                    )}
-                  </div>
-                );
-              })}
-              {/* F20 — the other mucked hands: the name and "Mucked", never cards. */}
-              {muckedShowdownRows(handResult, gameState?.seats, yourSeat).map((m) => (
-                <div key={`muck-${m.seatIndex}`} className="showdown-hand-row showdown-hand-loser showdown-hand-mucked">
-                  <div className="showdown-hand-player">{m.playerName}</div>
-                  <div className="showdown-hand-eval" style={{ color: '#93c5fd' }}>{MUCKED_TEXT}</div>
-                </div>
-              ))}
-            </div>
-
-            <div className="showdown-dismiss">Click anywhere to dismiss</div>
-          </div>
-        </div>
+      {/* 2026-12-27 — a strip under the board (it was a sheet over a black
+          screen that hid the board). Same content, row for row. */}
+      {showdownOverlayOpen && (
+        <ShowdownStrip
+          onClose={putShowdownAway}
+          /* APP Precision: the Split Pot banner's place while this is open. */
+          banner={cinematicEnabled && chopBannerShown ? renderChopBanner('app-chop-in-panel') : null}
+          /* F19 / F20 — per pot only when every pot with chips names its
+             winners; else one line per winner from the totals. */
+          pots={perPotUsable(handResult)
+            ? handResult.potBreakdown.map((pot, pi) => ({
+              key: `pot-${pi}`,
+              label: safeName(pot?.name, '') || 'Main Pot',
+              rows: potWinnerRows(pot).map((wa, wi) => {
+                const winnerInfo = handResult.winners.find(w => w.seatIndex === wa.seatIndex);
+                return showdownWinRow(wi, winnerInfo, safeName(winnerInfo?.playerName, '') || `Seat ${wa.seatIndex + 1}`, wa.amount);
+              }),
+            }))
+            : [{
+              key: 'totals',
+              label: '',
+              rows: handResult.winners.map((winner) => showdownWinRow(winner.seatIndex, winner, safeName(winner.playerName, 'Player'), winner.chipsWon)),
+            }]}
+          /* All shown hands — rows whose hole cards are not here yet are
+             skipped (the envelope can come before the cards); none here yet
+             = one "Waiting" line. */
+          waiting={shownHandRows.length === 0}
+          hands={shownHandRows.map((hand) => ({
+            key: `hand-${hand.seatIndex}`,
+            name: safeName(hand.playerName, 'Player'),
+            won: winnerSeatSet.has(hand.seatIndex),
+            cards: hand.holeCards.map((c) => renderMiniCard(c, isInBestFive(c, hand.bestFiveCards))),
+            // Gameplay audit F128 (2026-10-21) — the client's detailed name
+            // only where its evaluator ranks like the server (Hold'em,
+            // Pineapple, Omaha); Short Deck / Omaha Hi-Lo / Stud / Draw
+            // show the server's name (it is the hand that was paid).
+            handName: showdownRowHandName(hand, communityCards, gameState, evaluateHandStrength),
+            // Sit & Go fix-all F20 — his own losing hand was mucked: only he sees it.
+            note: hand.seatIndex === yourSeat && ownHandMucked(handResult, yourSeat) ? OWN_MUCKED_TEXT : '',
+          }))}
+          /* F20 — the other mucked hands: the name and "Mucked", never cards. */
+          mucked={muckedShowdownRows(handResult, gameState?.seats, yourSeat).map((m) => ({ key: `muck-${m.seatIndex}`, name: m.playerName, text: MUCKED_TEXT }))}
+          footer={showMuckButton && yourCards.length > 0 ? (
+            <div className="sds-foot">{muckButtons}</div>
+          ) : null}
+        />
       )}
 
       {/* Won by fold - show simple winner overlay */}
@@ -5638,16 +5650,10 @@ export default function GameHUD() {
         </div>
       )}
 
-      {/* Show / Muck after folding */}
-      {showMuckButton && yourCards.length > 0 && (
-        <div className="show-muck-prompt">
-          <button className="show-muck-btn show-muck-btn--show" onClick={() => {
-            // F21 — shown now only if the hand is over, else at its end.
-            requestShowHand();
-            setShowMuckButton(false);
-          }}>Show Hand</button>
-          <button className="show-muck-btn show-muck-btn--muck" onClick={() => setShowMuckButton(false)}>Muck</button>
-        </div>
+      {/* Show / Muck after folding (2026-12-27 — inside the showdown strip
+          while that is open: it would lie under it) */}
+      {showMuckButton && yourCards.length > 0 && !showdownOverlayOpen && (
+        <div className="show-muck-prompt">{muckButtons}</div>
       )}
 
       {/* Show hand after winning by fold (#6) */}

@@ -34,6 +34,9 @@
 //                         many hands in a row, like a bust (owner 2026-11-25
 //                         FIX 2; the item's sitOutLimitHands, 30 -> "30" and
 //                         "30th"; absent = no such line, today's server)
+//   turnSeconds           poker-server's turn clock at a tournament table in
+//                         seconds (owner 2026-12-27; the item's turnSeconds,
+//                         20; absent = the 30-second line, today's server)
 //   minTablePlayers       poker-server holds a table under this many players
 //                         while 2+ tables play (owner 2026-11-25 FIX 1; the
 //                         item's minTablePlayers, 4; absent = no such line)
@@ -94,8 +97,10 @@ export const QUALIFIER_RULES_SUBTITLE = 'Every Sunday at 11:00 AM MT on american
 // 2026-12-08 (owner) - the director's late-entry switch on the page: "The
 // tournament director may close late entry early, reopen it, or extend it past
 // 2:00 PM MT." (Schedule; always shown: the live poker-server has the switch).
+// 2026-12-27 (owner) - 20 seconds to act (only with the server's turnSeconds);
+// the "first 20 hands away" line corrected: one turn that runs out sits you out.
 /** The day these rules were last changed (YYYY-MM-DD, shown as "Updated Oct 23, 2026."). */
-export const QUALIFIER_RULES_UPDATED = '2026-12-08';
+export const QUALIFIER_RULES_UPDATED = '2026-12-27';
 
 /**
  * The published latest close of late entry and re-entry for the Sunday 11:00 AM
@@ -375,11 +380,19 @@ export const QUALIFIER_RULES = [
   {
     heading: 'Disconnects and time to act',
     rules: [
-      'You have 30 seconds to act each time. There is no time bank.',
+      // 2026-12-27 (owner: 20 seconds instead of 30) - the number only from a
+      // poker-server that says it (the item's turnSeconds); else today's clock.
+      {
+        needs: ['turnSeconds'],
+        text: 'You have {turnSeconds} seconds to act each time. There is no time bank.',
+        otherwise: 'You have 30 seconds to act each time. There is no time bank.',
+      },
       'If your time runs out, the game checks for you if it can. If not, it folds your hand. It never bets or raises for you.',
       'One exception: if everyone still in the hand is away, it may call one big blind before the flop so the hand can finish.',
       'If you lose your connection, your seat stays in the qualifier. You are still dealt in and still pay blinds and antes. There is no all-in protection.',
-      'For your first 20 hands away, your turns still get the full 30 seconds. After that, your turns get 3 seconds.',
+      // 2026-12-27 - corrected: since 2026-10-26 ONE turn that runs out sits a
+      // player out (it said "your first 20 hands away" keep the full clock).
+      "If your time runs out once, you are sat out. From your next turn on you get only 3 seconds each time, until you tap I'm back or sign back in.",
       'When you sign back in after a lost connection, you go straight back to your seat.',
       'If you leave the table on purpose or sit out, your seat keeps playing on a 3-second clock. To play again, tap Go to my table on the qualifier card, or sit back in.',
       // 2026-11-26 (owner FIX 2) - only while poker-server enforces the limit.
@@ -594,6 +607,10 @@ export function qualifierRulesContext(q) {
     ctx.sitOutLimitHands = String(sitOutLimit);
     ctx.sitOutLimitNth = ordinalWord(sitOutLimit);
   }
+  // 2026-12-27 (owner: 20 seconds instead of 30) - the server's turn clock;
+  // absent = today's 30-second line.
+  const turnSecs = typeof q.turnSeconds === 'number' || typeof q.turnSeconds === 'string' ? Number(q.turnSeconds) : NaN;
+  if (Number.isInteger(turnSecs) && turnSecs >= 5 && turnSecs <= 120) ctx.turnSeconds = String(turnSecs);
   const minTable = q.minTablePlayers === null || q.minTablePlayers === undefined || typeof q.minTablePlayers === 'boolean'
     ? NaN : Number(q.minTablePlayers);
   if (Number.isInteger(minTable) && minTable >= 2 && minTable <= 9) ctx.minTablePlayers = String(minTable);
