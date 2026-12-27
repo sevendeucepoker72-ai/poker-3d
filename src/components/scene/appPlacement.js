@@ -248,6 +248,9 @@ function release(el) {
 // have room only for a smaller tag. fw null = its own width.
 const TAG_WIDTHS = [132, 112, 100];
 const TAG_COMPACT = [null, 64];
+// (how much of a folded or open seat a WINNER tag at its own plate may cover:
+// about 9 px of the next avatar; the seat's own box counts too)
+const NEAR_COVER = 1600;
 function tagSizes(el) {
   el.removeAttribute('data-app-fw');
   el.removeAttribute('data-app-compact');
@@ -640,7 +643,7 @@ export function placeAppFloaters() {
           { x: inX, y: Pl.y + Pl.h / 2 - h / 2 },
           { x: inX, y: Pl.y },
           { x: inAv, y: A.y + A.h / 2 - h / 2 },
-          { x: inX, y: Pl.y + Pl.h + 2 },
+          { x: inX, y: Pl.y + Pl.h + 2, diag: true },
         );
       } else {
         list.push({ x: A.x + A.w + 3, y: A.y + A.h / 2 - h / 2 }, { x: A.x - 3 - w, y: A.y + A.h / 2 - h / 2 });
@@ -668,7 +671,7 @@ export function placeAppFloaters() {
       const r0 = Math.max(10, Math.round(Math.min(w, h) / 2));
       return [...own(w, h), ...rings(c, potC, w, h, r0, r0 + 120)];
     };
-    return { el, origin, pod, cands };
+    return { el, origin, pod, cands, own };
   };
   const seatJobs = [];
   for (const pod of pods) {
@@ -749,7 +752,22 @@ export function placeAppFloaters() {
   // something), so a label with room to spare does not take the last free
   // spot of another
   if (seatLater.length || heroLater) {
-    const specs = seatLater.map(([pod, el, kind]) => seatLabel(pod, el, kind, true));
+    let specs = seatLater.map(([pod, el, kind]) => seatLabel(pod, el, kind, true));
+    // (2026-12-27: a WINNER tag names its seat by standing at it. It takes a
+    // narrower or compact size at its OWN plate before its full size anywhere
+    // else: on a 360 px phone the full tag stood under the next player's plate.
+    // The edge of a folded or open seat may go under it, never a player still
+    // in the hand, a card or a label)
+    const nearOk = (g, pod) => !!g && (g.s === 0 || (g.s <= NEAR_COVER
+      && obs.every((o) => o.own === pod || (o.wt || 1) <= 2 || overlapArea(g.r, o, 0.5) === 0)));
+    specs = specs.filter((sp) => {
+      if (!tagSize.has(sp.el)) return true;
+      // (diag: beside AND below the plate = under the next player's on a phone)
+      const near = choose(sp.el, (w, h) => sp.own(w, h).filter((c) => !c.diag), sp.origin, sp.pod);
+      if (!nearOk(near, sp.pod)) return true;
+      commit(sp.el, near, sp.origin);
+      return false;
+    });
     if (heroLater) specs.push(heroLater);
     const hard = specs.map((sp) => {
       const g = choose(sp.el, sp.cands, sp.origin, sp.pod);

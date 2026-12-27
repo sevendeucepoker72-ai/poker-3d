@@ -4620,7 +4620,10 @@ export default function GameHUD() {
           render — NaN/fractional/negative/oversized values all coerce to a
           valid 0-100 integer. Previously a broken worker response could paint
           "NaN%" or "45.77777777%" directly into the badge. */}
-      {equityResults && Object.keys(equityResults).length > 0 && (
+      {/* 2026-12-27 - not at a tournament table whose hand end is timed: there the
+          board is always complete by now, so they could only read "0%" / "100%"
+          beside the winner, over the blinds line on a phone held sideways. */}
+      {!timedHandKey && equityResults && Object.keys(equityResults).length > 0 && (
         <div className="equity-badges-container">
           {seats.map((seat, i) => {
             if (!seat || seat.state !== 'occupied' || seat.folded || equityResults[i] === undefined) return null;

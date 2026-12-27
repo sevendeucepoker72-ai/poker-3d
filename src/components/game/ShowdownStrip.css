@@ -120,6 +120,11 @@
   .showdown-strip { width: min(100vw - 16px, 980px); }
   .sds-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 8px; }
 }
+/* A computer: as wide as the action bar it lies over, so the Last Hand button
+   beside the bar stays free (AppPrecisionWide.css puts it 12 px from the bar). */
+@media (min-width: 1000px) and (min-height: 501px) {
+  .hud.cinematic-hud .showdown-strip { width: min(100vw - 16px, max(560px, var(--app-bar-w, 980px))); }
+}
 @media (orientation: landscape) and (max-height: 500px) {
   .showdown-strip { padding-top: 4px; padding-bottom: calc(5px + env(safe-area-inset-bottom, 0px)); }
   .sds-head { min-height: 16px; margin-bottom: 2px; }
