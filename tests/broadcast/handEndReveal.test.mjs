@@ -166,6 +166,28 @@ test('while the board comes out NOTHING in the state gives the winner away', () 
   assert.equal(end, gs, 'the winner on screen: the frame itself');
 });
 
+// Real poker-server output (2026-12-27): the frame that ends an all-in already
+// carries the new ratings - the winner's badge went Silver III -> Gold I at once,
+// 4.2 s before his pot was shown.
+test('the level badges stay as they were until the winner is shown', () => {
+  const withRank = (gs, ranks) => ({ ...gs, seats: gs.seats.map((s, i) => (ranks[i] ? { ...s, rank: ranks[i] } : s)) });
+  const before = withRank(live(), ['Silver III', 'Silver II', null, 'Silver III']);
+  const end = withRank(done(), ['Silver II', 'Silver II', null, 'Gold I']);
+  const plan = H.handEndPlan(end);
+  const ranks = (gs) => gs.seats.map((s) => s.rank);
+  for (const at of [0, 1200, 2400, 3600, 4199]) {
+    const gs = H.shownHandState(end, H.handEndView(plan, at), { end, before });
+    assert.deepEqual(ranks(gs), ['Silver III', 'Silver II', undefined, 'Silver III'], `at ${at} ms`);
+  }
+  assert.deepEqual(ranks(H.shownHandState(end, H.handEndView(plan, 4200), { end, before })), ['Silver II', 'Silver II', undefined, 'Gold I']);
+  // a badge that only comes with the end frame waits too; somebody else in the chair keeps his own
+  const none = H.shownHandState(end, H.handEndView(plan, 0), { end, before: live() });
+  assert.ok(none.seats.every((s) => !('rank' in s)));
+  const other = { ...before, seats: before.seats.map((s, i) => (i === 3 ? { ...s, playerName: 'Avery S.', publicId: 'p-9' } : s)) };
+  assert.equal(H.shownHandState(end, H.handEndView(plan, 0), { end, before: other }).seats[3].rank, 'Gold I');
+  assert.equal(end.seats[3].rank, 'Gold I', 'the server frame is never changed');
+});
+
 test('a split pot and side pots: every winner back to his stack before the pots were paid', () => {
   const gs = done({
     isChoppedPot: true, chopDetails: [{ playerName: NAMES[0], share: 500 }],

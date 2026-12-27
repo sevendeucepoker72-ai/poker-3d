@@ -177,8 +177,8 @@ function viewerLostSeat(gs, end) {
  *   end     the first frame that said the hand is over
  *   before  the last frame of the same hand while it was still being played (or null)
  * While the result is hidden this is the hand on the street that is showing:
- * no winner, no result, the winners' stacks without what they won, the whole
- * pot still in the middle, nobody to act. `runoutReveal: true` lets the table
+ * no winner, no result, the winners' stacks without what they won, every
+ * player's level badge as it was, the whole pot still in the middle, nobody to act. `runoutReveal: true` lets the table
  * turn the all-in players' cards face up.
  */
 export function shownHandState(gs, view, { end = null, before = null } = {}) {
@@ -223,6 +223,13 @@ export function shownHandState(gs, view, { end = null, before = null } = {}) {
       const paid = won.get(i) || 0;
       const seat = { ...s, currentBet: 0 };
       if (paid > 0) seat.chipCount = Math.max(0, num(s.chipCount) - paid);
+      // (the server re-rates the players with the hand: a badge that goes from
+      // silver to gold names the winner before the cards are out)
+      const was = before ? listOf(before.seats)[i] : null;
+      if (samePlayer(was, s) && was.rank !== s.rank) {
+        if (was.rank === undefined) delete seat.rank;
+        else seat.rank = was.rank;
+      }
       delete seat.mucked;
       return seat;
     }),
