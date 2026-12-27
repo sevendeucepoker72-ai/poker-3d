@@ -1813,3 +1813,10 @@ admin-ban-mirror-status
 # The token starts at the media query: the bare '*{...}' part also matches the table skin's
 # 'html .cinematic-table *{...}' rule, so it would not catch the phone rule going missing.
 max-width:767px){*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+# 2026-12-27 (owner: "the last hand feature needs to back atleast 5 hands and needs improved majorly") - the
+# Last Hand screen: the result first (white table cards), a strip of his hands, each street in plain lines,
+# "Play it back" for the old step replay; closes itself when his turn starts. data-feature of its sheet; the
+# button beside the chat bubble on touch screens; the bar that counts down his turn over the open screen.
+last-hands-v2
+last-hand-btn
+Back to the table

@@ -30,6 +30,7 @@ const HUD_FLAGS = [
   ['app-h-train', '.app-top .hud-training-badge'],
   ['app-h-trainc', '.app-top > .hud-training-badge'],
   ['app-h-info', '.app-top > .app-info'],
+  ['app-h-lh', '.last-hand-btn'],   // the Last Hand button (touch: the logo row makes room, LastHandButton.css)
   ['app-h-callmeta', '.action-btn.call .action-meta-row'],
   ['app-h-slot', '.hud-cards.hud-cards-floating .card-slot'],
   ['app-h-stp', '.session-tracker .session-tracker-panel'],

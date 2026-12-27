@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { useTableStore } from './tableStore';
 import { denverDateKey, dateKeyOf, toEpochMs, addDaysToDateKey } from '../utils/denverTime';
 import { normalizeItemType, vipXpTierFor } from '../utils/economyCatalog';
-import { ownHandResult, mergeHandRecordStamps } from '../utils/handLog';
+import { ownHandResult, mergeHandRecordStamps, handKey } from '../utils/handLog';
+import { trimKeepingOwn } from '../utils/lastHands';
 
 // 2026-10-11 (R2, APPUI-48) — notification ids are unique ACROSS page loads:
 // NotificationCenter keeps the list (and its read ids) in sessionStorage, and a
@@ -205,16 +206,8 @@ const HAND_LOG_MAX = 100;
 function freshSession() {
   return { startedAt: Date.now(), hands: 0, wins: 0, net: 0 };
 }
-/** `<tableId>:<handNumber>` of a record (live: stamped tableId; stored: from its hand id), or null. */
-export function handKey(rec) {
-  if (!rec || rec.handNumber == null) return null;
-  if (rec.tableId != null && rec.tableId !== '') return `${rec.tableId}:${rec.handNumber}`;
-  if (typeof rec.handId === 'string') {
-    const parts = rec.handId.split('-');
-    if (parts.length >= 4) return `${parts.slice(0, -3).join('-')}:${parts[parts.length - 3]}`;
-  }
-  return null;
-}
+// (2026-12-27: handKey lives in utils/handLog.js, shared with the Last Hand screen)
+export { handKey };
 
 /** The streak day (1..7) the NEXT claim pays: continues after a claim yesterday (Denver), else restarts at 1. */
 export function nextLoginRewardDay(progress, nowMs = Date.now()) {
@@ -671,7 +664,8 @@ export const useProgressStore = create((set, get) => ({
     const key = handKey(rec);
     const log = get().handLog;
     if (key && log.some((h) => handKey(h) === key)) return;
-    const next = [...log, rec].slice(-HAND_LOG_MAX);
+    // 2026-12-27 — hands he only watched (after a bust) make room first.
+    const next = trimKeepingOwn([...log, rec], HAND_LOG_MAX, myName);
     const own = ownHandResult(rec, myName, { tournamentTableIds: get().tournamentTableIds });
     const s = get().session;
     set({
@@ -698,7 +692,7 @@ export const useProgressStore = create((set, get) => ({
       if (k) seen.set(k, merged.length);
       merged.push(h);
     }
-    set({ handLog: merged.slice(-HAND_LOG_MAX) });
+    set({ handLog: trimKeepingOwn(merged, HAND_LOG_MAX) });
   },
 
   /**

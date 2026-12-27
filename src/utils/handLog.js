@@ -31,6 +31,21 @@ export function seatFromHandId(handId) {
   return Number(seat);
 }
 
+/**
+ * `<tableId>:<handNumber>` of a record (live: stamped tableId; stored: from its
+ * hand id), or null. One hand has one key in every list (the table's own
+ * list, the lobby hand log, the Last Hand screen).
+ */
+export function handKey(rec) {
+  if (!rec || rec.handNumber == null) return null;
+  if (rec.tableId != null && rec.tableId !== '') return `${rec.tableId}:${rec.handNumber}`;
+  if (typeof rec.handId === 'string') {
+    const parts = rec.handId.split('-');
+    if (parts.length >= 4) return `${parts.slice(0, -3).join('-')}:${parts[parts.length - 3]}`;
+  }
+  return null;
+}
+
 /** The player's seat in a record (see the header), or -1. */
 export function ownSeatOfRecord(rec, myName) {
   if (!rec || typeof rec !== 'object') return -1;
@@ -397,6 +412,34 @@ export function displayActionText(entry, streetBetBefore = 0, street = null) {
     shown = text.replace(/^raised to /i, 'bet ');
   }
   return shown + autoActionNote(entry);
+}
+
+/**
+ * 2026-12-27 (Last Hand rebuilt) — an action in a bar player's words, without
+ * the player's name: 'Fold', 'Check', 'Call 400', 'Bet 500', 'Raise to 1,200',
+ * 'All-in for 900', 'Gets 300 back'. `text` = displayActionText's (so an old
+ * record's opening raise already reads as a bet); `allIn` = the action took
+ * his last chip. A text it does not know is shown as it is, never dropped.
+ */
+export function plainActionText(text, allIn = false) {
+  const t = String(text ?? '').trim();
+  const p = parseLogAction(t);
+  const n = p.n.toLocaleString('en-US');
+  const tail = allIn ? ', all-in' : '';
+  switch (p.kind) {
+    case 'ante': return `Ante ${n}`;
+    case 'sb': return `Small blind ${n}`;
+    case 'bb': return `Big blind ${n}`;
+    case 'dead': return `Missed blind ${n}`;
+    case 'call': return `Call ${n}${tail}`;
+    case 'bet': return `Bet ${n}${tail}`;
+    case 'raise': return `Raise to ${n}${tail}`;
+    case 'allin': return `All-in for ${n}`;
+    case 'return': return `Gets ${n} back`;
+    case 'fold': return /left/i.test(t) ? 'Fold (left the table)' : 'Fold';
+    case 'check': return 'Check';
+    default: return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+  }
 }
 
 /** A winner's hand name worth showing: '' for an uncontested pot ('Won by fold') or none. */

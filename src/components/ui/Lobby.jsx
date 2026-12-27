@@ -2370,6 +2370,7 @@ export default function Lobby({ activeTab = 'home', onTabChange, pwaAction = nul
           className="btn-accent"
           style={{ flex: 1 }}
           onClick={() => {
+            // his newest hand (the screen goes back through the others), else one he watched
             const last = recentOwn[0]?.rec || handLog[handLog.length - 1];
             if (!last) { setJoinError('No hands recorded yet — play some hands first.'); setTimeout(() => setJoinError(null), 3500); return; }
             setReplayHand(last);
