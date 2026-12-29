@@ -149,6 +149,23 @@ test('while everybody has the same chips nobody has a place; one pot later they 
   assert.deepEqual(column(later.rows, 'place'), [1, 2, 3]);
 });
 
+test('until somebody has won a pot nobody has a place: a folded blind puts one behind, nobody ahead', () => {
+  const at = (chips, me = 0) => liveStandings(answer(chips.map((c, i) => still(`k${i}`, `Player ${i}`, c, i === me ? { isYou: true } : {})), { event: league({ entries: 5, playersLeft: 5 }) }));
+  for (const me of [0, 2]) { // (one of the many, and the one who folded his blind)
+    const m = at([20000, 20000, 19900, 20000, 20000], me);
+    assert.equal(m.even, true);
+    assert.deepEqual(m.rows.map((r) => [r.chips, r.place, r.tied]), [20000, 20000, 20000, 20000, 19900].map((c) => [c, null, false]));
+    assert.deepEqual([m.you.place, m.you.placeText, m.you.next], [null, '', null]);
+    assert.deepEqual(standingsButton(m, null), { top: '5', bottom: 'left', label: 'Standings. 5 players left' });
+  }
+  const won = at([20000, 20000, 19900, 20100, 20000]); // the first pot
+  assert.equal(won.even, false);
+  assert.deepEqual(column(won.rows, 'place'), [1, 2, 2, 2, 5]);
+  assert.deepEqual(standingsButton(won, null), { top: '2nd', bottom: 'of 5', label: "Standings. You're 2nd of 5" });
+  // (an older server does not say what they started with)
+  assert.deepEqual(column(liveStandings(field([20000, 20000, 19900])).rows, 'place'), [1, 1, 3]);
+});
+
 test('the last man standing is first before the server says the event is over', () => {
   const m = liveStandings(answer([still('e1', 'Casey R.', 160000, { isYou: true }), gone('e2', 'Drew L.', 2)]));
   assert.equal(m.even, false);

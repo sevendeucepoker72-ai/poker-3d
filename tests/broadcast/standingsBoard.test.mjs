@@ -78,6 +78,10 @@ test('everybody with the same chips: no place, and it says why', () => {
     place: '', of: '', title: '32 players left', facts: ['20,000 chips', '50 BB'],
     gap: 'Everybody has the same chips. Places show after the first pots.',
   });
+  // a small blind was folded, nobody has won a pot yet
+  const folded = rows.map((r, i) => (i === 31 ? { ...r, chips: 19975 } : r));
+  assert.equal(card(model({ even: true, left: 32, rows: folded, out: [], you: m.you })).gap, 'Nobody is ahead yet. Places show after the first pots.');
+  assert.equal(card(model({ even: true, left: 32, rows: folded, out: [], you: null })).gap, 'Nobody is ahead yet. Places show after the first pots.', 'a watcher too');
   // the last two, late at night
   const two = card(model({ even: true, left: 2, entries: 20, rows: rows.slice(0, 2), you: { ...m.you, chips: 320000 } }));
   assert.deepEqual([two.title, two.gap], ['2 of 20 players left', 'Everybody has the same chips.']);

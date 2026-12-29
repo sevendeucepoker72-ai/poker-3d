@@ -112,6 +112,7 @@ function ownKeyOf(lists, marked, olderServer, ownName) {
  * The model of one answer (`tournamentStandings`), or null without one:
  * { tournamentId, name, status, finished, kind, leagueId, entries, left, avg, bb,
  *   even, tables, seatPlaces, lateEntryOpen, rows, out, you, prizeLines }
+ *   even  nobody is ahead (the start of the night): no places yet
  *   lateEntryOpen  a new player (or one who comes back in) can still move down who is out
  *   rows  still in, most chips first: { key, place (null = no places yet), tied,
  *         name, chips, bb, table, you, seats }. Inside a tie his own row first,
@@ -164,7 +165,11 @@ export function liveStandings(answer, options) {
   const still = lists.stillIn
     .map((r) => ({ key: r.key, name: r.name, chips: r.chips ?? 0, you: r.key === ownKey }))
     .sort((a, b) => b.chips - a.chips || b.you - a.you || (a.key < b.key ? -1 : 1));
-  const even = !lists.finished && still.length > 1 && still[0].chips === still[still.length - 1].chips;
+  // Nobody is ahead: all have the same chips, or nobody has won a pot yet (the most anyone
+  // has is what they all started with) - then only who folded a blind is behind, and
+  // everybody else would read "1st".
+  const even = !lists.finished && still.length > 1
+    && (still[0].chips === still[still.length - 1].chips || still[0].chips === whole(event?.startingStack, 1));
   const placed = !even && !lists.finished; // (whoever a finished event left without a place has none)
   let place = 0;
   let seats = 0;

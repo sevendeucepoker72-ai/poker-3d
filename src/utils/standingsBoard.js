@@ -80,7 +80,10 @@ export function standingsCard(model, ordinal) {
     return { place: ordinal(you.place), of: 'out', title: `You finished ${ordinal(you.place)}`, facts: [], gap: model.lateEntryOpen ? PLACE_MOVES_TEXT : field };
   }
   let even = '';
-  if (model.even) even = out.length ? 'Everybody has the same chips.' : 'Everybody has the same chips. Places show after the first pots.';
+  if (model.even) {
+    even = rows.every((r) => r.chips === rows[0].chips) ? 'Everybody has the same chips.' : 'Nobody is ahead yet.';
+    if (!out.length) even += ' Places show after the first pots.';
+  }
   if (!you) return { place: '', of: '', title: field, facts: [], gap: even };
   const facts = [chipsText(you.chips) && countText(you.chips, 'chip'), bbText(you.bb)].filter(Boolean);
   if (!you.place) return { place: '', of: '', title: field, facts, gap: even };
