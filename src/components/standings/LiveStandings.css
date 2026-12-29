@@ -1,0 +1,439 @@
+/* The standings while he plays (2026-12-29): the button on the table, the small
+   board on a computer and the list. The colours are the table's and the Last
+   Hand screen's: blue and gold only, no blur, every control 44 px, nothing
+   under 12 px. */
+
+/* ── 1. The button: "4th / of 14" ───────────────────────────────────────── */
+.standings-btn {
+  position: fixed;
+  /* the old look (VITE_APP_CINEMATIC=0): beside the Last Hand button's place, over the action bar */
+  right: calc(env(safe-area-inset-right, 0px) + 60px);
+  bottom: calc(var(--hud-bar-h, 150px) + 8px);
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  box-sizing: border-box;
+  width: 50px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #7fb4e6;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #1e3757, #0a1d36 55%, #001328);
+  box-shadow: inset 0 1px 0 rgba(234, 253, 254, 0.45), 0 0 10px rgba(0, 140, 255, 0.45), 0 3px 8px rgba(0, 0, 0, 0.6);
+  color: #d5e6f8;
+  font-family: 'Exo 2', 'Segoe UI', system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: auto;
+}
+.standings-btn:active { border-color: #ffd24a; }
+.standings-btn:focus-visible { outline: 2px solid #ffd24a; outline-offset: 2px; }
+@media (hover: hover) {
+  .standings-btn:hover { border-color: #ffd24a; }
+}
+.standings-btn__top { color: #ffd24a; font: italic 900 18px/19px 'Exo 2', 'Segoe UI', system-ui, sans-serif; letter-spacing: -0.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.standings-btn__top--long { font-size: 15px; }
+.standings-btn__bottom { font: 600 12px/13px 'Exo 2', 'Segoe UI', system-ui, sans-serif; white-space: nowrap; }
+
+/* The APP Precision table: in the logo row, right of the menu key and level with
+   it. The row gives it the room (`app-h-st`, appHudFlags.js), so it never touches
+   the logo or the stat strip, with or without the table tabs above. */
+html .hud.cinematic-hud .app-top > .standings-btn {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  z-index: 1;
+  grid-area: menu;
+  justify-self: start;
+  align-self: center;
+  margin-left: 50px;
+}
+@media (orientation: portrait) {
+  html.app-h-st:not(.app-h-train) .hud.cinematic-hud .app-top .app-top__logo { max-width: calc(100% - 2 * 50px); }
+}
+/* sideways: the strip keeps its middle and ends before the buttons, with and
+   without the Last Hand button on the other side (LastHandButton.css has its
+   own rules for one button: this one is stronger). The blinds and the level
+   have their least width, so a narrow phone never cuts the numbers. */
+@media (orientation: landscape) {
+  html.app-h-st.app-h-st.app-h-st body .hud.cinematic-hud .app-top > .app-strip.app-strip {
+    justify-self: center;
+    width: min(calc(100% - 112px), var(--app-strip-w));
+    grid-template-columns: minmax(80px, 1.1fr) minmax(100px, 1fr) var(--app-logo-gap) minmax(68px, 0.8fr) minmax(84px, 1.3fr);
+  }
+  html.app-h-st.app-h-st.app-h-st body .hud.cinematic-hud .app-top .app-top__logo { margin-right: 0; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  html .hud.cinematic-hud .app-top > .standings-btn { width: 44px; }
+  html.app-h-st.app-h-st.app-h-st body .hud.cinematic-hud .app-top > .app-strip.app-strip { width: min(calc(100% - 100px), var(--app-strip-w)); }
+  html.app-h-st body .hud.cinematic-hud .app-strip .app-strip__panel { padding-left: 4px; padding-right: 4px; }
+  html.app-h-st body .hud.cinematic-hud .app-strip .app-strip__panel--level .app-strip__label { letter-spacing: 0.03em; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 740px) {
+  html.app-h-st body .hud.cinematic-hud .app-strip .app-strip__street { font-size: 12px; letter-spacing: 0; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 660px) {
+  html.app-h-st body .hud.cinematic-hud { --app-logo-h: 32px; }
+}
+/* (narrower than any phone sold today: the numbers before the logo) */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 600px) {
+  html.app-h-st body .hud.cinematic-hud { --app-logo-gap: 0px; }
+  html.app-h-st.app-h-st.app-h-st body .hud.cinematic-hud .app-top .app-top__logo { display: none; }
+}
+/* (a narrow phone sideways: the pot's seven digits need the coin's room, as at 340 px upright) */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 700px) {
+  html.app-h-st body .hud.cinematic-hud .app-strip__chip { display: none; }
+  html.app-h-st body .hud.cinematic-hud .app-strip__value--gold { --app-icon-w: 0px; }
+}
+/* (sideways: the away / sitting-out notice sits between the keys, a line higher where its words need it) */
+@media (orientation: landscape) and (max-height: 500px) {
+  html.table-geometry.app-h-st body .hud.cinematic-hud :is(.afk-warning-banner, .afk-away-banner) { left: calc(114px + env(safe-area-inset-left, 0px)) !important; height: auto; min-height: 46px; }
+}
+/* (upright: the notice that a player is out ends right of the button; it lay over it and took the tap) */
+@media (orientation: portrait) and (max-width: 500px) {
+  html.app-h-st .achievement-popup { min-width: 0; max-width: calc(100vw - 132px) !important; }
+}
+/* (the old look on a 320 px phone: his name plate lay over it; Options > Standings opens the list there) */
+@media (orientation: portrait) and (max-width: 340px) {
+  .standings-btn { display: none; }
+  html .hud.cinematic-hud .app-top > .standings-btn { display: flex; }
+}
+
+/* ── 2. The small board on a computer (LiveStandings.jsx measures the room;
+   the heights are BOARD's in utils/standingsBoard.js) ──────────────────── */
+.standings-mini {
+  position: fixed;
+  z-index: 0;
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 0 7px;
+  overflow: hidden;
+  border: 1px solid rgba(120, 190, 255, 0.4);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(14, 38, 72, 0.9), rgba(3, 13, 31, 0.86));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  color: #e6eef9;
+  font-family: 'Exo 2', 'Segoe UI', system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  pointer-events: auto;
+}
+/* (the board stands left of the seats: a WINNER tag there starts at its seat's circle instead of reaching under the board) */
+html.app-h-stm body .cinematic-table .seat-pod.seat-pod--ring.seat-pod--ring-l.seat-pod--ring-mid > .seat-pod__winner-label { left: calc(50% - var(--app-av, 60px) / 2); transform: none; }
+.standings-mini:focus-visible { outline: 2px solid #ffd24a; outline-offset: 2px; }
+@media (hover: hover) {
+  .standings-mini:hover { border-color: #ffd24a; }
+}
+.standings-mini__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  height: 28px;
+  margin-bottom: 2px;
+  padding: 0 10px;
+  border-bottom: 1px solid rgba(120, 190, 255, 0.22);
+  color: #a9c6e6;
+  font-size: 12px;
+  line-height: 1;
+}
+.standings-mini__head b { color: #ffe9a8; font: italic 800 13px/1 'Exo 2', 'Segoe UI', system-ui, sans-serif; }
+.standings-mini__row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 0 6px; box-sizing: border-box; height: 24px; padding: 0 10px 0 6px; font-size: 13px; line-height: 1; }
+.standings-mini__place { color: #a9c6e6; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.standings-mini__name { overflow: hidden; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.standings-mini__chips { color: #ffe9a8; font-weight: 700; font-variant-numeric: tabular-nums; }
+.standings-mini__row--you { background: linear-gradient(90deg, rgba(255, 210, 74, 0.26), rgba(255, 210, 74, 0.1)); box-shadow: inset 3px 0 0 #ffd24a; }
+.standings-mini__row--you .standings-mini__place, .standings-mini__row--you .standings-mini__name, .standings-mini__row--you .standings-mini__chips { color: #ffd24a; font-weight: 800; }
+.standings-mini__gap { display: flex; align-items: center; justify-content: center; gap: 5px; height: 24px; }
+.standings-mini__gap i { width: 3px; height: 3px; border-radius: 50%; background: #8fb0d2; }
+
+/* ── 3. The list ────────────────────────────────────────────────────────── */
+/* (text-size-adjust: an iPhone held sideways must not blow the small print up) */
+.standings-root { display: contents; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.standings-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.standings-sheet {
+  --st-pad: 12px;
+  --st-line: rgba(120, 190, 255, 0.28);
+  --st-line-2: rgba(120, 190, 255, 0.45);
+  --st-gold: #ffd24a;
+  --st-gold-2: #ffe9a8;
+  --st-soft: #a9c6e6;
+  position: fixed;
+  inset: 0;
+  z-index: 9200; /* on <body>, as the Last Hand screen: over the table tabs, under the connection notice */
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  box-sizing: border-box;
+  background: linear-gradient(180deg, #06142c 0%, #030b1b 60%, #020814 100%);
+  color: #e6eef9;
+  font-family: 'Exo 2', 'Segoe UI', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.3;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.standings-sheet *, .standings-sheet *::before, .standings-sheet *::after { box-sizing: border-box; }
+.standings-sheet button { font-family: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.standings-sheet button:focus-visible { outline: 2px solid var(--st-gold); outline-offset: 2px; }
+.standings-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
+.standings-top { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 10px; padding: 8px var(--st-pad) 6px; }
+.standings-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 0; color: var(--st-gold-2); font: italic 800 23px/1.15 'Exo 2', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0.01em; }
+.standings-under { color: var(--st-soft); font: 600 13px/1.25 'Exo 2', 'Segoe UI', system-ui, sans-serif; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* (a part never breaks inside; the dot in front of a line's first part lies outside the box) */
+.standings-under { overflow: hidden; }
+.standings-under > span { display: flex; flex-wrap: wrap; margin-left: -15px; }
+.standings-under > span > span { white-space: nowrap; }
+.standings-under i { display: inline-block; width: 15px; font-style: normal; text-align: center; }
+.standings-sheet__close, .standings-again {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--st-line-2);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1b3a61 0%, #0c2342 55%, #061730 100%);
+  color: #e6eef9;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .standings-sheet__close:hover, .standings-again:hover, .standings-tab:hover { border-color: var(--st-gold); color: var(--st-gold-2); }
+}
+
+/* his own line */
+.standings-card {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  margin: 2px var(--st-pad) 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 210, 74, 0.7);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(36, 80, 127, 0.75) 0%, rgba(8, 32, 63, 0.95) 100%);
+}
+.standings-card--plain { border-color: var(--st-line-2); }
+.standings-card__place { display: flex; flex: 0 0 auto; flex-direction: column; align-items: center; min-width: 74px; padding-right: 14px; border-right: 1px solid var(--st-line); }
+.standings-card__place b { color: var(--st-gold); font: italic 900 32px/1.05 'Exo 2', 'Segoe UI', system-ui, sans-serif; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.standings-card__place span { color: #d5e6f8; font-size: 14px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.standings-card__text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 3px; min-width: 0; }
+.standings-card__title { color: #ffffff; font-size: 18px; font-weight: 800; }
+.standings-card__facts { display: flex; flex-wrap: wrap; gap: 0 12px; color: #ffffff; font-size: 18px; font-variant-numeric: tabular-nums; }
+.standings-card__facts b { font-weight: 800; white-space: nowrap; }
+.standings-card__facts b + b { color: var(--st-soft); font-weight: 700; }
+.standings-card__gap { color: var(--st-gold-2); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* the lists */
+.standings-tabs { display: flex; flex: 0 0 auto; gap: 6px; padding: 0 var(--st-pad) 8px; }
+.standings-tab {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  border: 1px solid var(--st-line);
+  border-radius: 12px;
+  background: rgba(12, 35, 66, 0.7);
+  color: var(--st-soft);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.standings-tab--on { border: 2px solid var(--st-gold); padding: 0 7px; background: linear-gradient(180deg, #24507f 0%, #0b2a4f 100%); color: #ffffff; }
+.standings-tab__n { min-width: 24px; padding: 1px 6px; border-radius: 999px; background: rgba(120, 190, 255, 0.2); color: inherit; font-size: 13px; font-weight: 800; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.standings-tab--on .standings-tab__n { background: var(--st-gold); color: #06142c; }
+
+.standings-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--st-pad) 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  outline: none;
+}
+.standings-say { margin: 26px 12px; color: var(--st-soft); font-size: 16px; font-weight: 600; text-align: center; }
+.standings-say p { margin: 0 0 14px; }
+
+.standings-table { --st-n: 44px; --st-chips: 78px; --st-bb: 44px; --st-cols: var(--st-n) minmax(0, 1fr) var(--st-chips) var(--st-bb); }
+.standings-table--tables { --st-table: 42px; --st-chips: 74px; --st-bb: 42px; --st-cols: var(--st-n) minmax(0, 1fr) var(--st-table) var(--st-chips) var(--st-bb); }
+.standings-table--big { --st-chips: 88px; }
+.standings-table--out { --st-cols: 88px minmax(0, 1fr) auto; }
+.standings-table--season { --st-cols: var(--st-n) minmax(0, 1fr) 54px 64px; }
+.standings-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: var(--st-cols);
+  align-items: center;
+  gap: 0 8px;
+  height: 28px;
+  padding: 0 10px 0 4px;
+  background: #061630;
+  color: #8fb0d2;
+  font-size: 12px;
+  font-weight: 700;
+}
+.standings-head > span { text-align: right; }
+.standings-head > span:first-child { text-align: center; }
+.standings-head > span:nth-child(2) { text-align: left; }
+.standings-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--st-cols);
+  align-items: center;
+  gap: 0 8px;
+  min-height: 42px;
+  margin-bottom: 4px;
+  padding: 4px 10px 4px 4px;
+  overflow: hidden;
+  border: 1px solid rgba(120, 190, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(10, 34, 66, 0.6);
+}
+/* how big his stack is beside the leader's: a line along the row's foot (a filled row ended in the middle of the numbers) */
+.standings-row::before { content: ''; position: absolute; inset: auto auto 0 0; width: var(--share, 0%); height: 3px; border-radius: 0 3px 3px 0; background: linear-gradient(90deg, rgba(58, 140, 255, 0.35), #4fa3ff); }
+.standings-row > span { position: relative; min-width: 0; }
+.standings-row__place { display: flex; flex-direction: column; align-items: center; color: #ffffff; font: italic 800 18px/1.1 'Exo 2', 'Segoe UI', system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+.standings-row__place--text { display: block; padding-left: 6px; font-size: 16px; text-align: left; white-space: nowrap; }
+.standings-row__who { display: flex; flex-direction: column; gap: 0; }
+.standings-row__name { display: flex; align-items: center; gap: 6px; min-width: 0; color: #ffffff; font-size: 16px; font-weight: 700; line-height: 1.25; }
+.standings-row__name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.standings-crown { flex: 0 0 auto; }
+.standings-you { flex: 0 0 auto; padding: 0 7px; border-radius: 999px; background: var(--st-gold); color: #06142c; font-size: 12px; font-weight: 800; line-height: 17px; }
+.standings-row__seats { color: var(--st-gold); font: 700 12px/1.2 'Exo 2', 'Segoe UI', system-ui, sans-serif; white-space: nowrap; }
+.standings-row__place--text .standings-row__seats { display: block; }
+.standings-row__table, .standings-row__bb { color: var(--st-soft); font-size: 15px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.standings-row__chips { color: var(--st-gold-2); font-size: 16px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.standings-row__won { color: var(--st-gold); font-size: 14px; font-weight: 700; text-align: right; white-space: nowrap; }
+.standings-row--you { border: 1px solid var(--st-gold); background: linear-gradient(90deg, rgba(255, 210, 74, 0.24), rgba(255, 210, 74, 0.1)); box-shadow: inset 4px 0 0 var(--st-gold); }
+.standings-row--you::before { background: linear-gradient(90deg, rgba(255, 210, 74, 0.35), #ffd24a); }
+.standings-seatline { display: flex; align-items: center; gap: 10px; margin: 8px 2px 10px; color: var(--st-gold); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.standings-seatline::before, .standings-seatline::after { content: ''; flex: 1 1 0; height: 2px; border-radius: 2px; background: rgba(255, 210, 74, 0.6); }
+
+.standings-notes { flex: 0 0 auto; padding: 8px var(--st-pad); border-top: 1px solid var(--st-line); background: #041022; color: var(--st-soft); font-size: 13px; font-weight: 600; line-height: 1.35; }
+.standings-notes p { margin: 0; }
+.standings-notes p + p { margin-top: 3px; }
+
+/* ── A small phone ── */
+@media (max-width: 374px) and (orientation: portrait) {
+  .standings-title { font-size: 21px; }
+  .standings-card { gap: 10px; padding: 8px 10px; }
+  .standings-card__place { min-width: 62px; padding-right: 10px; }
+  .standings-card__place b { font-size: 27px; }
+  .standings-card__facts { font-size: 16px; }
+  .standings-tab { gap: 5px; padding: 0 5px; font-size: 14px; }
+  .standings-tab--on { padding: 0 4px; }
+}
+/* (its narrow list, held upright or sideways beside his own line) */
+@media (max-width: 374px) and (orientation: portrait), (max-width: 639px) and (max-height: 500px) and (orientation: landscape) {
+  .standings-table { --st-n: 34px; --st-chips: 70px; --st-bb: 36px; }
+  .standings-table--tables { --st-table: 36px; --st-chips: 66px; --st-bb: 34px; }
+  .standings-table--seats { --st-n: 44px; }
+  .standings-table--big { --st-chips: 80px; }
+  .standings-table--season { --st-cols: var(--st-n) minmax(0, 1fr) 46px 56px; }
+  .standings-head, .standings-row { gap: 0 5px; padding-right: 7px; }
+  .standings-row__name, .standings-row__chips { font-size: 15px; }
+}
+/* (the narrowest lists: the room is for the names - no table number) */
+@media (max-width: 300px) and (orientation: portrait), (max-width: 639px) and (max-height: 500px) and (orientation: landscape) {
+  .standings-table--tables { --st-cols: var(--st-n) minmax(0, 1fr) var(--st-chips) var(--st-bb); }
+  .standings-table--tables .standings-head > span:nth-child(3), .standings-table--tables .standings-row__table { display: none; }
+}
+/* (and no "You" mark where it took the room of his own name: his row is the gold one) */
+@media (max-width: 340px) and (orientation: portrait), (max-width: 639px) and (max-height: 500px) and (orientation: landscape) {
+  .standings-you { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 430px) and (orientation: portrait) {
+  .standings-table--tables .standings-you { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* ── A phone held sideways: his line on the left, the list on the right ── */
+@media (orientation: landscape) and (max-height: 500px) {
+  .standings-panel {
+    display: grid;
+    grid-template: "top body" auto "turn body" auto "card body" auto "tabs body" auto "notes body" minmax(0, 1fr) / minmax(250px, 41%) minmax(0, 1fr);
+  }
+  .standings-top { grid-area: top; padding: 6px 6px 6px var(--st-pad); }
+  .standings-title { font-size: 20px; }
+  .standings-under { font-size: 12px; }
+  .standings-panel > .lasth-turn { grid-area: turn; margin: 0 6px 6px var(--st-pad); padding: 3px 4px 8px 12px; }
+  .standings-panel > .lasth-turn .lasth-turn__text { font-size: 16px; gap: 8px; }
+  .standings-panel > .lasth-turn .lasth-turn__back { min-height: 44px; padding: 0 10px; font-size: 14px; }
+  .standings-card { grid-area: card; min-height: 60px; margin: 0 6px 8px var(--st-pad); padding: 7px 12px; }
+  .standings-card__place b { font-size: 28px; }
+  .standings-card__facts { font-size: 16px; }
+  .standings-card__gap { font-size: 13px; }
+  .standings-tabs { grid-area: tabs; flex-wrap: wrap; padding: 0 6px 6px var(--st-pad); }
+  .standings-tab { font-size: 14px; }
+  .standings-body { grid-area: body; padding: 0 var(--st-pad) 8px 6px; border-left: 1px solid var(--st-line); }
+  .standings-row { min-height: 38px; }
+  .standings-notes { grid-area: notes; align-self: end; max-height: 100%; padding: 6px 6px 8px var(--st-pad); overflow-y: auto; border: 0; background: none; font-size: 12px; }
+  /* (his turn is on while he reads: the seconds and the way back come first) */
+  .standings-panel--turn .standings-notes { display: none; }
+}
+/* (a small phone sideways: no room left under his own line, so the small print goes under both) */
+@media (max-width: 639px) and (max-height: 500px) and (orientation: landscape) {
+  .standings-panel { grid-template: "top body" auto "turn body" auto "card body" auto "tabs body" auto ". body" minmax(0, 1fr) "notes notes" auto / minmax(250px, 41%) minmax(0, 1fr); }
+  .standings-notes { max-height: none; padding: 5px var(--st-pad) 6px; border-top: 1px solid var(--st-line); }
+}
+
+/* ── A computer or a tablet: a framed window over the dimmed table ── */
+@media (min-width: 700px) and (min-height: 501px) {
+  .standings-sheet { --st-pad: 20px; align-items: center; padding: 20px; background: rgba(2, 8, 20, 0.72); }
+  .standings-panel {
+    width: min(620px, 100%);
+    height: min(820px, 100%);
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--st-line-2);
+    border-radius: 20px;
+    background: linear-gradient(180deg, #081a38 0%, #040f22 70%, #030b1a 100%);
+    box-shadow: 0 0 0 1px rgba(255, 210, 74, 0.18), 0 0 40px rgba(40, 130, 255, 0.28), 0 30px 80px rgba(0, 0, 0, 0.7);
+  }
+  .standings-top { padding-top: 16px; padding-bottom: 10px; }
+  .standings-title { font-size: 27px; }
+  .standings-under { font-size: 14px; }
+  .standings-card { padding: 12px 18px; }
+  .standings-card__place { min-width: 96px; padding-right: 18px; }
+  .standings-card__place b { font-size: 38px; }
+  .standings-card__facts { font-size: 20px; }
+  .standings-card__gap { font-size: 15px; }
+  .standings-table { --st-n: 56px; --st-table: 56px; --st-chips: 96px; --st-bb: 60px; }
+  .standings-table--out { --st-cols: 96px minmax(0, 1fr) auto; }
+  .standings-table--season { --st-cols: var(--st-n) minmax(0, 1fr) 70px 80px; }
+  .standings-head { background: #071833; font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .standings-panel .lasth-turn__secs { animation: none; }
+}

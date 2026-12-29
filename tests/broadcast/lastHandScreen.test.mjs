@@ -80,15 +80,61 @@ test('the wiring on the window: dropped before anything on the page hears it, th
     assert.equal(send('keydown', { key: 'r', ctrlKey: true }), 0, 'the browser\'s own');
     ctx.mock.timers.tick(S.LATE_TAP_MAX_MS + S.LATE_TAP_MORE_MS);
     assert.equal(heard.size, 0);
+    // he closed it with a tap: its double is dropped, a key is his
+    S.stopLateTaps(S.LATE_TAP_MS, { keys: false });
+    assert.equal(send('pointerdown'), 2);
+    assert.equal(send('click'), 2);
+    assert.equal(send('keydown', { key: ' ' }), 0, 'Space = Check / Call');
+    assert.equal(send('click', { detail: 0 }), 0, 'Enter on a button');
   } finally { delete globalThis.window; }
+});
+
+test('a slow phone: every press is for the screen until the table is drawn, and a press counts from when he made it', (ctx) => {
+  ctx.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 5000 });
+  const heard = new Map();
+  let draw = null;
+  globalThis.window = {
+    addEventListener: (type, fn) => heard.set(type, fn),
+    removeEventListener: (type, fn) => { if (heard.get(type) === fn) heard.delete(type); },
+  };
+  globalThis.requestAnimationFrame = (fn) => { draw = fn; };
+  /** One whole tap handed on now, made `ago` ms ago: how many of its events come through. */
+  const send = (ago, at = performance.now() - ago) => TAP.filter((type) => {
+    let stopped = false;
+    heard.get(type)?.({ type, detail: 1, cancelable: true, timeStamp: at, target: { tagName: 'BUTTON' }, stopImmediatePropagation: () => { stopped = true; }, preventDefault: () => {} });
+    return !stopped;
+  }).length;
+  try {
+    S.stopLateTaps();
+    ctx.mock.timers.tick(S.LATE_TAP_MS + 500);
+    assert.equal(send(0), 0, 'the phone is busy: he still sees the screen, 1.1 s after it closed');
+    draw(); ctx.mock.timers.tick(0); // the table is there (at 6100)
+    ctx.mock.timers.tick(1000);
+    assert.equal(send(1100), 0, 'pressed before that, handed on a second later');
+    ctx.mock.timers.tick(S.LATE_TAP_MORE_MS + 50);
+    assert.equal(send(0), 7, 'his own press');
+    assert.equal(send(0, 1.7e12), 7, 'a browser that gives the time of day: judged when it is handed on');
+    ctx.mock.timers.tick(1000);
+    assert.equal(heard.size, 0, 'over');
+    // a page that is not drawn at all (nobody sees it): it ends all the same
+    S.stopLateTaps();
+    ctx.mock.timers.tick(S.LATE_TAP_MAX_MS);
+    assert.equal(heard.size, 8);
+    ctx.mock.timers.tick(S.LATE_TAP_MAX_MS + S.LATE_TAP_MORE_MS);
+    assert.equal(heard.size, 0);
+    draw(); ctx.mock.timers.tick(0);
+    assert.equal(heard.size, 0, 'drawn later: nothing starts again');
+  } finally { delete globalThis.window; delete globalThis.requestAnimationFrame; }
 });
 
 test('the screen, the strip and the two Game Over notices use it', () => {
   const viewer = bare(read('components/replay/HandReplayViewer.jsx'));
-  assert.match(viewer, /action === 'close'\) \{ stopLateTaps\(\); closeRef\.current\(\); \}/);
+  assert.match(viewer, /if \(next\.action === 'close'\) \{ closedBy\.current = 'turn'; closeRef\.current\(\); \}/);
+  assert.match(viewer, /useLayoutEffect\(\(\) => \(\) => \{\s*if \(keyState\.current\.myTurn && closedBy\.current !== 'escape'\) stopLateTaps\(LATE_TAP_MS, \{ keys: closedBy\.current === 'turn' \}\);\s*\}, \[\]\);/, 'as it leaves the page, with his turn on');
+  assert.match(viewer, /else \{ closedBy\.current = 'escape'; closeRef\.current\(\); \}/);
   assert.match(viewer, /useEffect\(\(\) => lastHandOpened\(\), \[\]\)/);
   const hud = bare(read('components/game/GameHUD.jsx'));
-  assert.match(hud, /if \(stripUpRef\.current && !showdownOverlayOpen\) stripGoneAtRef\.current = Date\.now\(\);/);
+  assert.match(hud, /useLayoutEffect\(\(\) => \{\s*if \(stripUpRef\.current && !showdownOverlayOpen\) stripGoneAtRef\.current = Date\.now\(\);/);
   assert.match(hud, /if \(isMyTurn && !showdownOverlayOpen && Date\.now\(\) - stripGoneAtRef\.current < LATE_STRIP_TAP_MS\) stopLateTaps\(LATE_STRIP_TAP_MS\);/);
   const app = bare(read('App.jsx'));
   assert.match(app, /holdUntilWindowEnd\(\(\) => \{\s*const wait = whenLastHandClosed\(\(\) => \{\s*const as = finishShownAs[\s\S]*?\}\);\s*if \(wait\) finishCloseTimers\.add\(wait\);/);

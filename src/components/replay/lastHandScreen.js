@@ -12,6 +12,12 @@
  *    stopLateTaps() drops the taps and keys that were meant for the screen.
  *    (GameHUD uses it for the showdown strip too: it lies over the same buttons,
  *    says "Tap to close", and goes by itself when the next hand is dealt.)
+ * 3. The standings list (2026-12-29, components/standings/LiveStandings.jsx) is such
+ *    a screen too: it counts as open here, closes itself at his turn, and drops the
+ *    late taps however it goes (the second tap of a double tap on Close, too).
+ * 4. A slow phone (2026-12-29): it shows the closed screen until the table has been
+ *    drawn, and hands a tap on when it finds the time. Counted from the closing, and
+ *    judged when they were handed on, taps he made on the open list called for him.
  */
 
 let open = 0;
@@ -40,7 +46,7 @@ export function whenLastHandClosed(fn) {
   return () => { waiting.delete(run); };
 }
 
-/** The first moments after the screen closed itself; each dropped tap adds a little (he is still tapping), up to the last one. */
+/** The first moments after the table is to be seen again; each dropped tap adds a little (he is still tapping), up to the last one. */
 export const LATE_TAP_MS = 600;
 export const LATE_TAP_MORE_MS = 400;
 export const LATE_TAP_MAX_MS = 1500;
@@ -49,7 +55,7 @@ export const LATE_STRIP_TAP_MS = 400;
 
 /**
  * Which presses still belong to the closed screen. `stops(type, now, { byKey })`
- * is asked for every press event in order; true = drop it.
+ * is asked for every press event in order; `now` = when he pressed; true = drop it.
  *  - a tap is judged by its first event (pointerdown) as a whole, so half of it
  *    never comes through;
  *  - a finger that was already down when the screen closed never counts;
@@ -77,17 +83,42 @@ export function lateTaps(closedAt, firstMs = LATE_TAP_MS) {
 const PRESS_EVENTS = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'click', 'keydown'];
 const inTextField = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true);
 
-/** Drop the taps and keys meant for the screen (or strip) that has just closed itself. */
-export function stopLateTaps(firstMs = LATE_TAP_MS) {
+/** How long ago he pressed: a busy phone hands a press on late. (A browser with another clock: just now.) */
+function pressedMsAgo(e) {
+  const ms = performance.now() - e.timeStamp;
+  return ms > 0 && ms < 10000 ? ms : 0;
+}
+
+/** Runs `fn` when the page has been drawn again, after `atMostMs` in any case (a page nobody sees is not drawn). */
+function onceDrawn(fn, atMostMs) {
+  let ran = false;
+  const run = () => { if (!ran) { ran = true; fn(); } };
+  if (typeof requestAnimationFrame !== 'function') { run(); return; }
+  requestAnimationFrame(() => setTimeout(run, 0));
+  setTimeout(run, atMostMs);
+}
+
+/**
+ * Drop the taps and keys meant for the screen (or strip) that has just gone. To be called
+ * as it leaves the page (in a layout effect): until the table is drawn he still sees the
+ * screen, and every press is for it. `keys: false` when he closed it with a tap: its double
+ * is dropped, a key he presses then is meant for the table.
+ */
+export function stopLateTaps(firstMs = LATE_TAP_MS, { keys = true } = {}) {
   if (typeof window === 'undefined') return;
-  const taps = lateTaps(Date.now(), firstMs);
+  let taps = null; // the table has not been drawn yet
   const on = { capture: true, passive: false };
   const onPress = (e) => {
+    const byKey = e.type === 'keydown' || (e.type === 'click' && e.detail === 0);
+    if (byKey && !keys) return;
     if (e.type === 'keydown' && (e.ctrlKey || e.metaKey || e.altKey || inTextField(e.target))) return;
-    if (!taps.stops(e.type, Date.now(), { byKey: e.type === 'click' && e.detail === 0 })) return;
+    if (taps && !taps.stops(e.type, Date.now() - pressedMsAgo(e), { byKey })) return;
     e.stopImmediatePropagation();
     if (e.cancelable) e.preventDefault();
   };
   PRESS_EVENTS.forEach((type) => window.addEventListener(type, onPress, on));
-  setTimeout(() => PRESS_EVENTS.forEach((type) => window.removeEventListener(type, onPress, on)), LATE_TAP_MAX_MS + LATE_TAP_MORE_MS);
+  onceDrawn(() => {
+    taps = lateTaps(Date.now(), firstMs);
+    setTimeout(() => PRESS_EVENTS.forEach((type) => window.removeEventListener(type, onPress, on)), LATE_TAP_MAX_MS + LATE_TAP_MORE_MS);
+  }, LATE_TAP_MAX_MS);
 }

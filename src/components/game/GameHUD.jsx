@@ -131,6 +131,9 @@ import OverlayBoundary from '../ui/OverlayBoundary';
 import HandReplayViewer from '../replay/HandReplayViewer';
 import LastHandButton from '../replay/LastHandButton';
 import { useLastHands } from '../replay/useLastHands';
+// 2026-12-29 — the standings while he plays (Online League + qualifier tables).
+import { StandingsBoard, StandingsKey, StandingsSheet } from '../standings/LiveStandings';
+import { useLiveStandings } from '../standings/useLiveStandings';
 
 // ─── Lazy-loaded overlays — only downloaded when first opened ─────────────────
 const HotkeySettings    = lazy(() => import('../ui/HotkeySettings'));
@@ -407,7 +410,7 @@ export default function GameHUD() {
 
   // Tournament spectator state
   const [tournamentSpectator, setTournamentSpectator] = useState(null); // {tournamentId, tableId, tableIds, status}
-  const [eliminatedPosition, setEliminatedPosition] = useState(null); // {position, totalPlayers}
+  const [toldPosition, setEliminatedPosition] = useState(null); // {position, totalPlayers} as he was told when he went out
 
   useEffect(() => {
     const socket = getSocket();
@@ -3716,6 +3719,24 @@ export default function GameHUD() {
   );
   const tournamentClock = tournamentView.clock;
   const showTournamentClock = tournamentView.show;
+  // 2026-12-29 (owner: "they want to know the standings while they play. It
+  // should show") — the button, the list and the small board on a computer. Of
+  // the SHOWN table, so nothing in them is ahead of the hand on screen.
+  const standings = useLiveStandings({ gameState, clock: showTournamentClock ? tournamentClock : null, ownName: playerName });
+  const { eventId: standingsEventId, open: standingsOpen, onOpen: openStandingsList, onClose: closeStandingsList } = standings;
+  // One screen says one number of players left and one place: the strip, the watcher's
+  // line and "You placed 14th" follow the standings while those know it better (a bust
+  // reaches the table's own clock with the next deal only; late entries move him down).
+  const { count: standingsCount, bust: standingsBust } = standings;
+  const stripClock = useMemo(() => (standingsCount && tournamentClock ? { ...tournamentClock, ...standingsCount } : tournamentClock), [standingsCount, tournamentClock]);
+  const spectatorLine = standingsCount && gameState?.tournamentClock
+    ? spectatorStatusText({ ...gameState, tournamentClock: { ...gameState.tournamentClock, ...standingsCount } }, tournamentSpectator) : spectatorStatusLine;
+  const eliminatedPosition = toldPosition && standingsBust ? { ...toldPosition, ...standingsBust } : toldPosition;
+  const showStandings = () => { setShowOptions(false); openStandingsList(); };
+  // (Back closes the open list, as it closes the Last Hand screen)
+  useEffect(() => {
+    if (!showReplay) closeReplayRef.current = standingsOpen ? closeStandingsList : null;
+  }, [showReplay, standingsOpen, closeStandingsList]);
   const tournamentHeld = tournamentView.held;
   // 2026-11-26 (owner FIX 1) — while 2+ tables play, a table under 4 players
   // waits for balancing (gameState.tableHold 'short_table'; absent / null =
@@ -3817,7 +3838,7 @@ export default function GameHUD() {
     // too: a level that rose mid-hand is the NEXT hand's blinds, and the skin
     // hides the old phase line that said so (hud-blinds-next)
     nextLevel: handLevel.next ? nextLevelText(handLevel) : '',
-    clock: showTournamentClock ? tournamentClock : null,
+    clock: showTournamentClock ? stripClock : null,
     dcNext: dcTruthful && dealersChoiceNext
       ? dealersChoiceNext.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
       : '',
@@ -3831,7 +3852,7 @@ export default function GameHUD() {
   // it raised or went to the all-in question: that tap is dropped.
   const stripUpRef = useRef(false);
   const stripGoneAtRef = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => { // (as it leaves the page: a tap can be waiting on a slow phone)
     if (stripUpRef.current && !showdownOverlayOpen) stripGoneAtRef.current = Date.now();
     stripUpRef.current = showdownOverlayOpen;
     if (isMyTurn && !showdownOverlayOpen && Date.now() - stripGoneAtRef.current < LATE_STRIP_TAP_MS) stopLateTaps(LATE_STRIP_TAP_MS);
@@ -3874,6 +3895,9 @@ export default function GameHUD() {
 
   return (
     <div className={`hud ${liveTableCount >= 2 ? 'hud--tabs' : 'hud--no-tabs'}${cinematicEnabled ? ' cinematic-hud' : ''}`}>
+      {/* 2026-12-29 — the first places and his own, always open where a computer
+          has the room for it (first in the HUD: everything else lies over it). */}
+      <StandingsBoard view={standings} onOpen={showStandings} tableKey={gameState?.tableId ?? currentTableId ?? ''} seatsKey={seats.map((s) => (s?.playerName ? '1' : '0')).join('')} handKey={currentHandId} />
       {/* 2026-10-10 (S2) — leaving a LIVE tournament seat keeps it in play. */}
       {tournamentLeaveVia && (
         <TournamentLeaveDialog
@@ -3941,6 +3965,9 @@ export default function GameHUD() {
         <button className="hud-back" onClick={handleBackToLobby}>
           Back to Lobby
         </button>
+        {/* 2026-12-29 — "4th / of 14": always there at a league / qualifier
+            table, seated or watching; one tap opens the list. */}
+        <StandingsKey view={standings} onOpen={showStandings} />
         {/* Duplicate-audit #10: Training mode is a dedicated practice
             mode that changes AI behavior + shows coaching tips. Users
             enabled it via Options but had no visible indicator they
@@ -3975,7 +4002,7 @@ export default function GameHUD() {
             ante={anteAmount}
             extras={appTopExtras}
             spr={!helpToolsOff && pot > 0 && myChips > 0 && phase !== 'WaitingForPlayers' ? myChips / pot : null}
-            clock={showTournamentClock ? tournamentClock : null}
+            clock={showTournamentClock ? stripClock : null}
             blindTimer={!showTournamentClock && gameState?.blindLevel && gameState?.nextBlindIn > 0
               ? { level: gameState.blindLevel, nextIn: gameState.nextBlindIn, duration: gameState.blindLevelDuration }
               : null}
@@ -4031,7 +4058,7 @@ export default function GameHUD() {
               from levelEndsAt) + standings line, when the server sends
               tournamentClock; else the old blind level timer (#4), in m:ss. */}
           {showTournamentClock ? (
-            <TournamentClockStrip clock={tournamentClock} />
+            <TournamentClockStrip clock={stripClock} />
           ) : gameState?.blindLevel && gameState?.nextBlindIn > 0 && (
             <div className="blind-level-timer">
               <div className="blind-level-bar">
@@ -4244,6 +4271,11 @@ export default function GameHUD() {
                 {lastHandToOpen && (
                   <button className="options-action-btn options-last-hand" onClick={() => { openLastHand(); setShowOptions(false); }}>
                     🃏 Last hand replay
+                  </button>
+                )}
+                {standingsEventId && (
+                  <button className="options-action-btn options-standings" onClick={showStandings}>
+                    📊 Standings
                   </button>
                 )}
                 <div className="options-divider" />
@@ -5059,9 +5091,9 @@ export default function GameHUD() {
                 )}
                 {/* Sit & Go fix-all C3 — the line follows the live clock (busts,
                     level-ups), not the snapshot taken when he started watching. */}
-                {spectatorStatusLine && (
+                {spectatorLine && (
                   <div className="spectator-status-line" style={{ fontSize: '0.75rem', color: '#888' }}>
-                    {spectatorStatusLine}
+                    {spectatorLine}
                   </div>
                 )}
               </div>
@@ -6079,6 +6111,11 @@ export default function GameHUD() {
             <HandReplayViewer history={replayRecord} onClose={closeReplay} hideStrength={helpToolsOff || qualifierTableOpen} reportable />
           )}
         </Suspense>
+      </OverlayBoundary>
+
+      {/* 2026-12-29 — the standings list (closes itself when his turn starts). */}
+      <OverlayBoundary name="Standings" onClose={closeStandingsList}>
+        {standingsOpen && <StandingsSheet view={standings} />}
       </OverlayBoundary>
 
       {/* Training overlay — 2026-10-23: never at a qualifier table (the

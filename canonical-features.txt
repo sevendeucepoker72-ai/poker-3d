@@ -1825,3 +1825,13 @@ last-hands-v2
 Your turn at another table
 last-hand-btn
 Back to the table
+# 2026-12-29 (owner: "When people are playing in league or the weekly qualifier they want to know the standings
+# while they play. It should show") - at an Online League / qualifier table: the button "4th / of 14" beside the
+# menu key (data-feature live-standings, class standings-btn), the list it opens (standings-sheet; closes itself
+# when his turn starts), the small board that stays open on a computer (standings-mini), and the line in the
+# weekly's list under the last place that wins championship seats.
+live-standings
+standings-btn
+standings-sheet
+standings-mini
+Seat-winning places end here

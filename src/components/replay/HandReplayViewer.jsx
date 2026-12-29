@@ -9,7 +9,7 @@ import ReportPlayerSheet from '../ui/ReportPlayerSheet';
 import HandReplaySteps from './HandReplaySteps';
 import { HandResult, HandStory, HandStrip } from './LastHandParts';
 import { useLastHands, useOwnTurn } from './useLastHands';
-import { lastHandOpened, stopLateTaps } from './lastHandScreen';
+import { LATE_TAP_MS, lastHandOpened, stopLateTaps } from './lastHandScreen';
 import './LastHands.css';
 
 /*
@@ -40,7 +40,7 @@ import './LastHands.css';
  * "Your turn": the seconds left and the way back, above everything on the
  * screen. A screen reader hears the words once, not a number every second.
  */
-function TurnNotice({ seconds, timeoutMs, onBack, elsewhere = false, floating = false }) {
+export function TurnNotice({ seconds, timeoutMs, onBack, elsewhere = false, floating = false }) {
   const total = Math.max(1, Math.round(timeoutMs / 1000));
   const left = seconds === null ? 1 : Math.max(0, Math.min(1, seconds / total));
   return (
@@ -251,12 +251,12 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
   const { mine: myTurn, startedAt: turnStartedAt } = turn;
   const turnState = useRef(turnStart(turn));
   const closeRef = useRef(onClose);
+  const closedBy = useRef('tap');
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
     const next = turnStep(turnState.current, { mine: myTurn, startedAt: turnStartedAt }, sheetOpen);
     turnState.current = next;
-    // its buttons lie over Fold / Raise / All-In: a tap on its way is for this screen
-    if (next.action === 'close') { stopLateTaps(); closeRef.current(); }
+    if (next.action === 'close') { closedBy.current = 'turn'; closeRef.current(); }
   }, [myTurn, turnStartedAt, sheetOpen]);
 
   // A notice that goes away by itself (Game Over) waits until this is closed.
@@ -267,6 +267,12 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
   // that sheet is open its own guard has the keys)
   const keyState = useRef({});
   useLayoutEffect(() => { keyState.current = { sheetOpen, replaying, older, newer, go, myTurn }; });
+  // Gone while it is his turn: its buttons lay over Fold / Raise / All-In. It closed itself: a tap or a key on
+  // its way is for this screen. He closed it with a tap: the second one of a double tap is. After Escape he
+  // means whatever he does.
+  useLayoutEffect(() => () => {
+    if (keyState.current.myTurn && closedBy.current !== 'escape') stopLateTaps(LATE_TAP_MS, { keys: closedBy.current === 'turn' });
+  }, []);
   useEffect(() => {
     const onKey = (e) => {
       const s = keyState.current;
@@ -276,7 +282,7 @@ export default function HandReplayViewer({ history, onClose, hideStrength = fals
       if (what === 'tab') { trapTabKey(e, screenRef.current, document.activeElement); return; }
       if (what === 'pass' || what === 'hold') return;
       e.preventDefault();
-      if (what === 'escape') { if (s.replaying && !s.myTurn) setReplaying(false); else closeRef.current(); }
+      if (what === 'escape') { if (s.replaying && !s.myTurn) setReplaying(false); else { closedBy.current = 'escape'; closeRef.current(); } }
       else if (what === 'older') s.go(s.older);
       else if (what === 'newer') s.go(s.newer);
       else if (stepKeys.current) stepKeys.current[what]();

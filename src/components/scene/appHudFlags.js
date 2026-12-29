@@ -31,6 +31,8 @@ const HUD_FLAGS = [
   ['app-h-trainc', '.app-top > .hud-training-badge'],
   ['app-h-info', '.app-top > .app-info'],
   ['app-h-lh', '.last-hand-btn'],   // the Last Hand button (touch: the logo row makes room, LastHandButton.css)
+  ['app-h-st', '.standings-btn'],   // the standings button (a league / qualifier table: the logo row makes room, LiveStandings.css)
+  ['app-h-stm', '.standings-mini'], // the small standings board on a computer (the WINNER tags beside it make room, LiveStandings.css)
   ['app-h-callmeta', '.action-btn.call .action-meta-row'],
   ['app-h-slot', '.hud-cards.hud-cards-floating .card-slot'],
   ['app-h-stp', '.session-tracker .session-tracker-panel'],
