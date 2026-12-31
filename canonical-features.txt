@@ -1621,20 +1621,20 @@ tournament-return-sitout-limit
 Waiting for players to be moved to this table.
 hand you are removed, the same as a bust: you finish in the next place.
 a table never plays with fewer than {minTablePlayers} players. It waits until players are moved to it.
-hand you are removed and finish in the next place.
-# 2026-11-26 review fixes: the weekly Seating line about a new table follows FIX 1 when the server holds
-# short tables (gated on minTablePlayers; the approved line otherwise); the league 30-hand line names who
-# it binds (a no-show is protected until 7:00 PM MT); a league no-show removed when late entry closes
-# (removal payload noShow: true) is told that, not a hand count.
+# 2026-11-26 review fix: the weekly Seating line about a new table follows FIX 1 when the server holds
+# short tables (gated on minTablePlayers; the approved line otherwise).
 Players move over from the other tables until it has {minTablePlayers}, then play starts there.
-because you were still away when late entry closed
-# Owner rule 2026-11-25 ~11:15 PM MT ("A player who is seated before 6 and then leaves before never played
-# a hand so they should get the 1st hour to play a hand"), Online League only: the first hour belongs to
-# every entrant who has NOT PLAYED A HAND YET (not only one who never arrived). The league Schedule's two
-# FIX 2 lines and the registrant note's appended sentence say "played a hand", never "taken your seat".
-If you have not played a hand yet, you have until late entry closes at 7:00 PM MT. If you are still away then, you are removed and finish in the next place.
-Once you have played a hand, you can't sit out more than
-Anyone who has not played a hand by the time late entry closes is removed if they are away then.
+# Owner 2026-12-31 ("they have to be gone from start time all the way to 1 hour past start - never playing
+# 1 hand or they have to be gone for 20 straight hands"), Online League only. These replace the league
+# sentences locked on 2026-11-26: the three Schedule lines (the number is the server's sitOutLimitHands: 20
+# on a league night, 30 on every other item), the registrant note's appended sentence, and why one who was
+# never there from the start until late entry closed was removed (removal payload noShow: true), never a
+# hand count. The two first-hour toasts below are for him now, and for one already at the limit before 7 PM.
+If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.
+If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.
+If you have not played a hand yet, you are never removed before 7:00 PM MT.
+Anyone who is away from the start until late entry closes is removed then.
+because you were away from the start until late entry closed
 # Review fix 2026-11-26: the timeout toast of a league entrant who has not played a hand yet says the
 # first-hour rule (sitOutToggled protectedUntil, or the table's mySitOutLimit.protectedUntil) or, once his
 # hour is over (noShowDue), that he goes this hand - never the 30-hand sentence (timeoutSitOutText).

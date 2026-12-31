@@ -1312,15 +1312,20 @@ function App() {
       // 2026-10-26 (owner: a timeout sits a tournament player out "until they
       // tap I'm Back") — the server sat him out because his clock ran out: say
       // why (the tournament "Sitting out ... I'm back" banner follows the seat).
-      // 2026-11-26 (owner FIX 2: "can't sit out more than 30 hands in a row")
-      // — the toast adds the limit only when that table's server enforces it
+      // 2026-11-26 (owner FIX 2: nobody sits out more than N hands in a row) —
+      // the toast adds the limit only when that table's server enforces it
       // (its gameState carries `mySitOutLimit`; an older server never sends
       // it: today's text, word for word).
-      // Review fix 2026-11-26 — an Online League entrant who has not played a
-      // hand yet is not bound by the 30 hands: the payload's protectedUntil /
-      // noShowDue pick the first-hour / no-show wording; a server from before
-      // those fields: THAT table's mySitOutLimit.protectedUntil (never another
-      // table's count).
+      // 2026-12-31 (owner: "gone for 20 straight hands", the Online League
+      // only; every other tournament 30) — N is the server's: the payload's
+      // handsLimit, else THAT table's mySitOutLimit.handsLimit, else 30 (an
+      // older server). Never a number written here.
+      // Review fix 2026-11-26 — while 7:00 PM MT is what decides about an
+      // Online League entrant (never there since the start, or already at the
+      // limit inside the first hour) no number is told: the payload's
+      // protectedUntil / noShowDue pick the first-hour / no-show wording; a
+      // server from before those fields: THAT table's
+      // mySitOutLimit.protectedUntil (never another table's count).
       if (data.reason === 'timeout' && data.sittingOut === true) {
         try {
           let limitOn = false;

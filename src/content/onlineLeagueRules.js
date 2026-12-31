@@ -18,25 +18,29 @@
 // registrant not online at the start is seated and blinded out, never
 // released (poker-server qualifierNoShow.noShowsSeatedAbsent). Two Schedule
 // lines added.
-// Owner orders 2026-11-25 (FIX 2, every tournament): nobody can sit out more
-// than 30 hands in a row; a no-show is protected until late entry closes at
-// 7:00 PM MT and, if still away then, removed at the first hand end after it,
-// whatever his count (he finishes in the next place, like a bust). Two
-// Schedule lines added after the no-show lines, shown only while the league
-// item carries the server's sitOutLimitHands (key sitOutLimitHands /
-// sitOutLimitNth). A no-show is still never "released". The 30-hand line
-// starts "Once you have taken your seat" (review fix 2026-11-26): before
-// 7:00 PM a registrant who never arrived is not removed at 30.
-// Owner rule 2026-11-25 ~11:15 PM MT ("A player who is seated before 6 and
-// then leaves before never played a hand so they should get the 1st hour to
-// play a hand"), replacing "never arrived": the first hour belongs to every
-// entrant who HAS NOT PLAYED A HAND YET in this event (away at the start, sat
-// in the early rooms and left, at another table, late-registered and left).
-// A sign-in / seat restore alone is not playing a hand. Once he has played a
-// hand the protection is gone for good in this event (a re-entry does not
-// bring it back). So the two FIX 2 lines say "If you have not played a hand
-// yet" / "Once you have played a hand", never "taken your seat". The two
-// no-show lines above them are locked word for word.
+// Owner 2026-12-31 (answer to "Fix the 7:00 PM rule?"): "1 fix it, they have to
+// be gone from start time all the way to 1 hour past start - never playing 1
+// hand or they have to be gone for 20 straight hands". On a league night a
+// player is removed for being away in those two cases only; either way he
+// finishes in the next place, like a bust. Three Schedule lines after the two
+// no-show lines, each one standing on its own, shown only while the league item
+// carries the server's sitOutLimitHands:
+//   1. "away from the start until 7:00 PM MT and never play a hand": this order.
+//      It replaces the 7:00 PM rule of 2026-11-25, which also removed somebody
+//      who had been there (signed up at 6:59, or back with I'm back).
+//   2. "away for {sitOutLimitHands} hands in a row": this order too, over the
+//      older one of 2026-11-25 (FIX 2: 30 hands in a row, every tournament).
+//      The number is 20 here because the SERVER says 20 for a league night (30
+//      for every other tournament); never write a number in this line.
+//   3. "not played a hand yet ... never removed before 7:00 PM MT": the older
+//      order of 2026-11-25 ~11:15 PM MT, which stays ("A player who is seated
+//      before 6 and then leaves before never played a hand so they should get
+//      the 1st hour to play a hand"): before 7:00 PM he is not removed at 20
+//      hands either.
+// They replaced the two lines "If you have not played a hand yet, you have
+// until late entry closes ..." and "Once you have played a hand, you can't sit
+// out more than ...". A no-show is still never "released". The two no-show
+// lines above them are locked word for word.
 //
 // Same shape as content/qualifierRules.js QUALIFIER_RULES, so the same rules
 // window (components/ui/QualifierRules.jsx) renders it: [{ heading, rules }],
@@ -48,10 +52,10 @@
 //   leagueMinField  the server set a minimum number of finishers for the
 //                   night's weekly credits + prize ({leagueMinField}); absent
 //                   = no minimum
-//   sitOutLimitHands the server removes a player after this many hands in a
-//                   row sitting out, and an entrant who has not played a
-//                   hand yet and is still away when late entry closes
-//                   ({sitOutLimitHands}, {sitOutLimitNth});
+//   sitOutLimitHands the server removes a player who is away for this many
+//                   hands in a row (20 on a league night), and one who was
+//                   away from the start until late entry closes and never
+//                   played a hand ({sitOutLimitHands});
 //                   absent = no such line
 // So a line about points, credits or the prize shows only while the server
 // gives them. Never write a rule here that the code does not do.
@@ -65,7 +69,7 @@ export const ONLINE_LEAGUE_RULES_TITLE = 'Online League Rules';
 export const ONLINE_LEAGUE_RULES_SUBTITLE = 'Monday to Saturday at 6:00 PM MT on americanpubpoker.online';
 
 /** The day these rules were last changed (YYYY-MM-DD). */
-export const ONLINE_LEAGUE_RULES_UPDATED = '2026-11-26';
+export const ONLINE_LEAGUE_RULES_UPDATED = '2026-12-31';
 
 export const ONLINE_LEAGUE_RULES = [
   {
@@ -91,20 +95,19 @@ export const ONLINE_LEAGUE_RULES = [
       'Late entry and one re-entry are open until 7:00 PM MT.',
       'If you registered but are not online when it starts, you are still seated and blinded out.',
       'You are dealt in and your blinds are posted until you sign in on americanpubpoker.online and take your seat.',
-      // Owner rule 2026-11-25 ~11:15 PM MT: the first hour is for anyone who
-      // has not played a hand yet (not only a registrant who never arrived).
+      // Owner 2026-12-31: removed for being away in two cases only (lines 1 and
+      // 2); line 3 is his older order of 2026-11-25, which stays (the header).
       {
         needs: ['sitOutLimitHands'],
-        text: 'If you have not played a hand yet, you have until late entry closes at 7:00 PM MT. If you are still away then, you are removed and finish in the next place.',
+        text: 'If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.',
       },
-      // Review fix (2026-11-26): not "Nobody can sit out more than ..." - an
-      // entrant who has not played a hand yet is protected until 7:00 PM MT
-      // and can sit out more than that many hands before then (the line above
-      // covers him). Owner rule 2026-11-25 ~11:15 PM MT: the limit binds once
-      // he has PLAYED a hand, never merely once he has taken his seat.
       {
         needs: ['sitOutLimitHands'],
-        text: "Once you have played a hand, you can't sit out more than {sitOutLimitHands} hands in a row. On the {sitOutLimitNth} hand you are removed and finish in the next place.",
+        text: 'If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.',
+      },
+      {
+        needs: ['sitOutLimitHands'],
+        text: 'If you have not played a hand yet, you are never removed before 7:00 PM MT.',
       },
       'Levels are 10 minutes long, with a 5-minute break after every 5 levels.',
       'All times are Mountain Time (MT).',

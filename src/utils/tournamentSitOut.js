@@ -6,30 +6,49 @@
  * import it; tests/broadcast/tournamentSitOutLimit.test.mjs loads it in Node
  * (AGENT.md rule 22).
  *
- * FIX 2 (poker-server): a tournament player can't sit out more than 30 hands
- * in a row. One timeout still sits him out. After 3 hands in a row sitting out
- * he is warned; on the 30th he is REMOVED at that hand's end, placed exactly
- * like a bust (next finishing place, no bounty, prize / points / seat per that
- * place). On an Online League night an entrant who has NOT PLAYED A HAND YET
- * in this event is protected until late entry closes (protectedUntil), then,
- * if he still has not played a hand and is away, removed at the first hand
- * end after it whatever his count (owner order; noShow: true on that
- * removal). Owner rule 2026-11-25 ~11:15 PM MT ("A player who is seated
- * before 6 and then leaves before never played a hand so they should get the
- * 1st hour to play a hand") replaced "never arrived": away at the start, sat
- * in the early rooms and left, at another table, late-registered and left -
- * all protected until he plays a hand; a sign-in / seat restore alone is not
- * playing one; once he has, the protection is gone for good in this event.
- * The server decides who is protected (protectedUntil / noShow); the words
- * below never say "taken your seat" or "arrived" for it.
+ * FIX 2 (poker-server): nobody sits out more than a set number of hands in a
+ * row at a tournament: 20 on an Online League night (owner 2026-12-31), 30 in
+ * every other tournament. THE NUMBER IS THE SERVER'S (handsLimit below): every
+ * sentence here takes it from what the server sent; SIT_OUT_LIMIT_HANDS (30)
+ * only stands in for a server that does not say one. One timeout still sits
+ * him out. After 3 hands in a row sitting out he is warned; at the limit he is
+ * REMOVED at that hand's end, placed exactly like a bust (next finishing
+ * place, no bounty, prize / points / seat per that place). A voluntary action,
+ * I'm back, sitting back in, and a hand he was there for in which the server
+ * never had to act end the run; a reconnect alone does not.
+ *
+ * The Online League (owner 2026-12-31: "they have to be gone from start time
+ * all the way to 1 hour past start - never playing 1 hand or they have to be
+ * gone for 20 straight hands"): a player is removed for being away in two
+ * cases only.
+ *   A. Never there once from the start until late entry closes (7:00 PM MT),
+ *      never played a hand: removed at the first hand end after it, whatever
+ *      his count (noShow: true on that removal).
+ *   B. At the limit, 20 hands in a row.
+ * The older order stays (owner 2026-11-25 ~11:15 PM MT: "A player who is
+ * seated before 6 and then leaves before never played a hand so they should
+ * get the 1st hour to play a hand"): somebody who has not played a hand yet is
+ * never removed before 7:00 PM, not even past the limit; from then on case B
+ * holds for him too. "There" = any sign of him after the start: he signed up
+ * late or re-entered, acted in a hand, tapped I'm back, sat back in or tapped
+ * Sit out, or a sign-in / "Go to my table" put him on his seat. A tab left open
+ * since before the start is not one. The server decides all of it
+ * (protectedUntil, noShowDue, noShow); nothing here works it out.
+ *
  * FIX 1 (poker-server): while 2 or more tables are in play, a table with fewer
  * than 4 players does not deal until balancing brings it to 4 or more.
  *
  * The server -> client contract (CONTRACTS.md C5; every field OPTIONAL and
  * additive - an older server sends none, and then every builder here returns
- * '' / null / today's text, so the client says exactly what it says today):
+ * '' / null / today's text, so the client says exactly what it says today).
+ * Two of its numbers mean the same wherever they are sent:
+ *   handsLimit: that tournament's own limit, 20 on a league night, 30 else;
+ *   protectedUntil: 7:00 PM MT (ms) ONLY while that time is what decides about
+ *     him: he was never there since the start, or he is already at the limit
+ *     inside the first hour. Else null, and handsLeft is the truth to tell.
+ * What is sent:
  *   socket 'tournamentSitOutWarning' {tournamentId, tableId, handsSatOut,
- *     handsLimit: 30, handsLeft, protectedUntil: number|null, message} - once
+ *     handsLimit, handsLeft, protectedUntil: number|null, message} - once
  *     per sit-out streak, when the count reaches 3, to every live socket
  *     signed in as that entrant (`message` is the server's own copy; the
  *     client says its own words below);
@@ -40,19 +59,22 @@
  *   eliminatedToSpectator / playerEliminated (direct, atSignIn and the room's)
  *     reason 'sat_out_limit' + handsSatOut (never the cash 'sit_out_limit',
  *     whose text says the chips went back to the balance - false here), and
- *     noShow: true when it is an Online League entrant who had not played a
- *     hand, removed because he was still away when late entry closed (review
- *     fix 2026-11-26; owner rule 2026-11-25 ~11:15 PM MT);
+ *     noShow: true for case A only (an Online League entrant who was never
+ *     there from the start until late entry closed);
  *   tournamentFinishedForEntrant atSignIn (the tournament finished while he
  *     was away) carries the same reason / handsSatOut / noShow when he was
  *     removed (review fix 2026-11-26: finishedForEntrantRemovalLine);
  *   'sitOutToggled' {sittingOut: true, reason: 'timeout', tableId,
- *     protectedUntil: number|null, noShowDue: boolean} - the timeout toast's
- *     first-hour / no-show wording (review fix 2026-11-26: timeoutSitOutText;
- *     no fields = gameState.mySitOutLimit.protectedUntil, else today's text);
+ *     protectedUntil: number|null, noShowDue: boolean, handsLimit} - the
+ *     timeout toast (timeoutSitOutText). noShowDue: case A after 7:00 PM, he
+ *     goes at this hand's end. handsLimit is new 2026-12-31: without it the
+ *     number is that table's mySitOutLimit.handsLimit, else 30. Neither
+ *     protectedUntil nor noShowDue (a server from before 2026-11-26's review
+ *     fix): that table's mySitOutLimit.protectedUntil, else today's text;
  *   gameState.tableHold 'short_table' | null (FIX 1);
- *   the qualifier list item's sitOutLimitHands (30) / minTablePlayers (4):
- *     the rules show their lines only while these are sent (rule 20).
+ *   the qualifier list item's sitOutLimitHands (20 on a league night, 30 else)
+ *     / minTablePlayers (4): the rules show their lines only while these are
+ *     sent (rule 20).
  * Plain ASCII.
  */
 
@@ -62,7 +84,11 @@ export const TOURNAMENT_SIT_OUT_WARNING_EVENT = 'tournamentSitOutWarning';
 /** The elimination reason of a removal for sitting out (never the cash 'sit_out_limit'). */
 export const SAT_OUT_LIMIT_REASON = 'sat_out_limit';
 
-/** The limit the owner set (used only when a payload does not say). */
+/**
+ * Stands in for the limit ONLY where the server sent none (an older server: 30
+ * in every tournament). Never the limit of a tournament by itself: that is the
+ * server's handsLimit (owner 2026-12-31: 20 on an Online League night).
+ */
 export const SIT_OUT_LIMIT_HANDS = 30;
 
 /** The warning toast's title. */
@@ -77,20 +103,19 @@ export const SHORT_TABLE_WAITING_TEXT = 'Waiting for players to be moved to this
 /** The timeout toast as it reads today (98397e0; its first sentence is a lock token). */
 export const TIMEOUT_SIT_OUT_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again.";
 
-/** ... and with the limit, once the server enforces it. */
-export const TIMEOUT_SIT_OUT_LIMIT_TEXT = `${TIMEOUT_SIT_OUT_TEXT} You can't sit out more than ${SIT_OUT_LIMIT_HANDS} hands in a row.`;
-
 /**
- * Review fix (2026-11-26) - the timeout toast of an Online League entrant who
- * has NOT PLAYED A HAND YET, inside his first hour (protectedUntil in the
- * future): the 30-hand limit does not bind him yet, removal when late entry
- * closes does. Whole literal (canonical-features greps it).
+ * Review fix (2026-11-26) - the timeout toast of an Online League entrant while
+ * 7:00 PM MT is what decides about him (protectedUntil in the future; owner
+ * 2026-12-31: only one who was never there since the start, or who is already
+ * at the limit inside the first hour): removal when late entry closes, never a
+ * number of hands. Whole literal (canonical-features greps it).
  */
 export const TIMEOUT_SIT_OUT_PROTECTED_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again. If you are still away when late entry closes, you will be removed.";
 
 /**
- * ... and once his first hour is over with no hand played (the server's
- * noShowDue): he goes at this hand's end whatever his count. Whole literal.
+ * ... and after 7:00 PM MT for one who was never there since the start (the
+ * server's noShowDue): he goes at this hand's end whatever his count. Whole
+ * literal.
  */
 export const TIMEOUT_SIT_OUT_NO_SHOW_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again. Come back this hand or you will be removed.";
 
@@ -143,21 +168,27 @@ export function sitOutLimitEnforcedAt(gameState) {
 
 /**
  * The timeout toast ('sitOutToggled' {sittingOut: true, reason: 'timeout'}):
- *   - `toggled.noShowDue === true` (an Online League entrant whose first hour
- *     is over and who has not played a hand: removed at this hand's end
- *     whatever his count) -> TIMEOUT_SIT_OUT_NO_SHOW_TEXT;
- *   - `toggled.protectedUntil` in the future (that entrant inside his first
- *     hour) -> TIMEOUT_SIT_OUT_PROTECTED_TEXT;
- *   - otherwise today's text, plus the 30-hand limit when the server enforces
- *     it (`limitEnforced`, or the payload carries the fields: only a FIX 2
- *     server sends them).
- * The server sets at most one of the two (its protected / no-show tests are
- * now <= until / now > until); noShowDue is checked first because it is the
- * server's own decision, not a clock compare. `sitOutLimit` (that table's
- * gameState.mySitOutLimit) is the fallback ONLY while the payload carries
- * neither field (a server from before the fields): its protectedUntil in the
- * future -> the protected text. `now`: the server-corrected clock.
- * Review fix 2026-11-26 (the toast promised a 30-hand limit to an entrant the
+ *   - `toggled.noShowDue === true` (an Online League entrant who was never
+ *     there since the start, and 7:00 PM MT is past: removed at this hand's
+ *     end whatever his count) -> TIMEOUT_SIT_OUT_NO_SHOW_TEXT;
+ *   - `toggled.protectedUntil` in the future (7:00 PM MT is what decides: he
+ *     was never there since the start, or he is already at the limit inside
+ *     the first hour) -> TIMEOUT_SIT_OUT_PROTECTED_TEXT;
+ *   - otherwise today's text, plus "You can't sit out more than N hands in a
+ *     row." when the server enforces the limit (`limitEnforced`, or the
+ *     payload carries one of the fields: only a FIX 2 server sends them).
+ * N is the server's number for that tournament (owner 2026-12-31: 20 on an
+ * Online League night, 30 else): `toggled.handsLimit`, else `sitOutLimit`'s
+ * handsLimit (that table's gameState.mySitOutLimit), else SIT_OUT_LIMIT_HANDS
+ * (an older server: today's words). A handsLimit that is not a positive whole
+ * number counts as not sent.
+ * The server sets at most one of noShowDue / protectedUntil (its tests are now
+ * > until / now <= until); noShowDue is checked first because it is the
+ * server's own decision, not a clock compare. `sitOutLimit`'s protectedUntil is
+ * the fallback ONLY while the payload carries neither of the two (a server from
+ * before them): in the future -> the protected text. `now`: the
+ * server-corrected clock.
+ * Review fix 2026-11-26 (the toast promised a number of hands to an entrant the
  * server removes when late entry closes).
  */
 export function timeoutSitOutText(limitEnforced, toggled = null, sitOutLimit = null, now = Date.now()) {
@@ -171,7 +202,10 @@ export function timeoutSitOutText(limitEnforced, toggled = null, sitOutLimit = n
     const limit = readSitOutLimit(sitOutLimit);
     if (limit && protectedAt(limit, now)) return TIMEOUT_SIT_OUT_PROTECTED_TEXT;
   }
-  return limitEnforced || sent ? TIMEOUT_SIT_OUT_LIMIT_TEXT : TIMEOUT_SIT_OUT_TEXT;
+  const told = posInt(t && t.handsLimit);
+  if (!limitEnforced && !sent && told === null) return TIMEOUT_SIT_OUT_TEXT;
+  const hands = told || posInt(sitOutLimit && sitOutLimit.handsLimit) || SIT_OUT_LIMIT_HANDS;
+  return `${TIMEOUT_SIT_OUT_TEXT} You can't sit out more than ${handsWord(hands)} in a row.`;
 }
 
 /**
@@ -192,11 +226,13 @@ export function readSitOutLimit(raw) {
 
 /**
  * The sentence the sit-out note / the away banner adds at a tournament seat
- * (from gameState.mySitOutLimit): "Come back within 27 hands or you will be
- * removed." / "Come back this hand or you will be removed." / while an Online
- * League entrant who has not played a hand yet is protected: "If you are
- * still away when late entry closes, you will be removed." '' when the
- * server does not say (today's note).
+ * (from gameState.mySitOutLimit): "Come back within 17 hands or you will be
+ * removed." (the server's handsLeft) / "Come back this hand or you will be
+ * removed." / while protectedUntil is in the future, so 7:00 PM MT is what
+ * decides (an Online League entrant who was never there since the start, or
+ * who is already at the limit inside the first hour): "If you are still away
+ * when late entry closes, you will be removed." '' when the server does not
+ * say (today's note).
  */
 export function sitOutLimitSentence(raw, now = Date.now()) {
   const limit = readSitOutLimit(raw);
@@ -208,11 +244,12 @@ export function sitOutLimitSentence(raw, now = Date.now()) {
 
 /**
  * The 3-hand warning toast (socket 'tournamentSitOutWarning'): "You have sat
- * out 3 hands in a row. Come back within 27 hands or you will be removed from
- * the tournament." While protected (an Online League entrant who has not
- * played a hand yet, before late entry closes): "... If you are still away
- * when late entry closes, you will be removed from the tournament." '' for a
- * payload that is not an object.
+ * out 3 hands in a row. Come back within 17 hands or you will be removed from
+ * the tournament." (20 on an Online League night; 27 where the limit is 30.)
+ * While protectedUntil is in the future (7:00 PM MT is what decides, as in
+ * sitOutLimitSentence): "... If you are still away when late entry closes, you
+ * will be removed from the tournament." '' for a payload that is not an
+ * object.
  */
 export function sitOutWarningText(data, now = Date.now()) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return '';
@@ -230,8 +267,9 @@ export function sitOutWarningText(data, now = Date.now()) {
 
 /**
  * An elimination payload that is a removal for sitting out: the hands he sat
- * out in a row (the payload's handsSatOut, else 30), else null (a bust, or an
- * older server: today's text).
+ * out in a row (the payload's handsSatOut: 20 at the limit of an Online League
+ * night, 30 elsewhere; not sent = 30), else null (a bust, or an older server:
+ * today's text).
  */
 export function satOutRemovedHands(data) {
   if (!data || typeof data !== 'object' || data.reason !== SAT_OUT_LIMIT_REASON) return null;
@@ -239,25 +277,25 @@ export function satOutRemovedHands(data) {
 }
 
 /**
- * Review fix (2026-11-26) - the removal of an Online League entrant who has
- * NOT PLAYED A HAND in this event (owner rule 2026-11-25 ~11:15 PM MT: away
- * at the start, or seated early / late-registered and left before playing
- * one) and is away at the first hand end after late entry closes: reason
- * 'sat_out_limit' + `noShow: true`. The owner's order removes
- * him then WHATEVER his count, so a hand count (30, or his real 22) would not
- * say why: the lines below say "because you were still away when late entry
- * closed" instead. Absent / not true = the 30-hand wording.
+ * The removal of an Online League entrant who was never there from the start
+ * until late entry closed and never played a hand: reason 'sat_out_limit' +
+ * `noShow: true` (owner 2026-12-31: "gone from start time all the way to 1
+ * hour past start - never playing 1 hand"; somebody who was there once is only
+ * ever removed at the limit). He goes at the first hand end after 7:00 PM MT
+ * WHATEVER his count, so a hand count (his real 14) would not say why: the
+ * lines below say "because you were away from the start until late entry
+ * closed" instead. Absent / not true = the hand-count wording.
  */
 export function satOutRemovedNoShow(data) {
   return !!data && typeof data === 'object' && data.reason === SAT_OUT_LIMIT_REASON && data.noShow === true;
 }
 
-/** Why a no-show was removed (the bust banner's reason line). */
-export const NO_SHOW_REMOVED_TEXT = 'Removed because you were still away when late entry closed.';
+/** Why a no-show was removed (the bust banner's reason line). Whole literal. */
+export const NO_SHOW_REMOVED_TEXT = 'Removed because you were away from the start until late entry closed.';
 
 /**
- * The bust banner's reason line: "Removed for sitting out 30 hands in a
- * row." / a no-show's NO_SHOW_REMOVED_TEXT, else null (a bust).
+ * The bust banner's reason line: "Removed for sitting out 20 hands in a
+ * row." (his own count) / a no-show's NO_SHOW_REMOVED_TEXT, else null (a bust).
  */
 export function bustBannerRemovalLine(elim) {
   const hands = satOutRemovedHands(elim);
@@ -267,20 +305,21 @@ export function bustBannerRemovalLine(elim) {
 
 /**
  * His own removal, direct / sign-in notice and the lobby banner line:
- * "<name|Your tournament>: you were removed for sitting out 30 hands in a row
- * and finished in position 7." (the caller adds the prize). `fallbackName`:
- * the word used when there is no name (the toast's 'Your tournament'; the
- * lobby passes its own seat name). `noShow` (satOutRemovedNoShow): "...: you
- * were removed because you were still away when late entry closed, and
- * finished in position 7." Whole literals (canonical-features greps them).
+ * "<name|Your tournament>: you were removed for sitting out 20 hands in a row
+ * and finished in position 7." (`hands` = his own count; the caller adds the
+ * prize). `fallbackName`: the word used when there is no name (the toast's
+ * 'Your tournament'; the lobby passes its own seat name). `noShow`
+ * (satOutRemovedNoShow): "...: you were removed because you were away from the
+ * start until late entry closed, and finished in position 7." Whole literals
+ * (canonical-features greps them).
  */
 export function satOutRemovedOwnLine(name, position, hands, fallbackName = 'Your tournament', noShow = false) {
   const n = (typeof name === 'string' && name.trim()) || fallbackName;
   const pos = posInt(position);
   if (noShow === true) {
     return pos
-      ? `${n}: you were removed because you were still away when late entry closed, and finished in position ${pos}.`
-      : `${n}: you were removed because you were still away when late entry closed.`;
+      ? `${n}: you were removed because you were away from the start until late entry closed, and finished in position ${pos}.`
+      : `${n}: you were removed because you were away from the start until late entry closed.`;
   }
   const h = posInt(hands) || SIT_OUT_LIMIT_HANDS;
   return pos
@@ -308,8 +347,8 @@ export function satOutRemovedElsewhereText(position, hands, noShow = false) {
   const pos = posInt(position);
   if (noShow === true) {
     return pos
-      ? `Your tournament has ended: you were removed because you were still away when late entry closed, and finished in position ${pos}.`
-      : 'Your tournament has ended: you were removed because you were still away when late entry closed.';
+      ? `Your tournament has ended: you were removed because you were away from the start until late entry closed, and finished in position ${pos}.`
+      : 'Your tournament has ended: you were removed because you were away from the start until late entry closed.';
   }
   const h = posInt(hands) || SIT_OUT_LIMIT_HANDS;
   return pos
@@ -332,7 +371,9 @@ export function satOutRemovedRoomText(name, position, own = false) {
 /**
  * The lobby Return banner's line for an AWAY seat that got the warning. The
  * banner stays up while hands go by and no count follows an away seat, so it
- * says the rule, never a count that goes stale.
+ * says the rule (the warning's own handsLimit; before 7:00 PM MT the
+ * protectedUntil line, as in sitOutLimitSentence), never a count that goes
+ * stale.
  */
 export function awaySeatSitOutWarningLine(data, now = Date.now()) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return '';

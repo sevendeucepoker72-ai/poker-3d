@@ -300,8 +300,9 @@ export function normalizeQualifierItem(raw) {
     seedsHeldUntilEnd: raw.seedsHeldUntilEnd === true,
     // 2026-11-26 (owner orders 2026-11-25) — two numbers a newer poker-server
     // puts on the list item once it enforces them, read by the rules
-    // (qualifierRulesContext) and the league registrant note: the most hands
-    // in a row a player may sit out before he is removed (FIX 2, 30) and the
+    // (qualifierRulesContext) and the league registrant note: the hands in a
+    // row a player may be away before he is removed (FIX 2: 20 on an Online
+    // League night, owner 2026-12-31; 30 on every other item) and the
     // fewest players a table deals to while 2+ tables play (FIX 1, 4).
     // Absent (today's server) = null, and nothing says either rule.
     sitOutLimitHands: posInt(raw.sitOutLimitHands),
@@ -669,15 +670,15 @@ export const ONLINE_LEAGUE_NO_SHOW_TEXT = 'Anyone not here when it starts is sti
 
 /**
  * 2026-11-26 (owner FIX 2) — appended to the league note while the server
- * enforces the sit-out limit (the item's sitOutLimitHands): an entrant who
- * has not played a hand by the time late entry closes and is away then is
- * removed (finishes in the next place). Owner rule 2026-11-25 ~11:15 PM MT
- * ("A player who is seated before 6 and then leaves before never played a
- * hand so they should get the 1st hour to play a hand"): the first hour is
- * for anyone who has not played a hand yet, not only a registrant who never
- * arrived, so the sentence names that, never "still away" alone.
+ * enforces the sit-out limit (the item's sitOutLimitHands): when a no-show is
+ * removed (he finishes in the next place). Owner 2026-12-31 ("they have to be
+ * gone from start time all the way to 1 hour past start - never playing 1
+ * hand"): only one who was away from the start until late entry closes. One
+ * who was there at all after the start is not removed then, so the sentence
+ * says "from the start until", never "has not played a hand" or "away then"
+ * alone. (The other case, 20 hands in a row, is on the rules page.)
  */
-export const ONLINE_LEAGUE_NO_SHOW_REMOVED_TEXT = 'Anyone who has not played a hand by the time late entry closes is removed if they are away then.';
+export const ONLINE_LEAGUE_NO_SHOW_REMOVED_TEXT = 'Anyone who is away from the start until late entry closes is removed then.';
 
 /** A registrant's note before the start: be online at the start or be released (+ refund). */
 export function qualifierBeOnlineText(q) {
@@ -685,9 +686,9 @@ export function qualifierBeOnlineText(q) {
   // 2026-11-25 (owner: "It should seat you and blind you out", Online League
   // only) — a league night's no-shows are seated and blinded out (poker-server
   // qualifierNoShow.noShowsSeatedAbsent), never released.
-  // 2026-11-26 (owner FIX 2) — and removed if he has not played a hand by the
-  // time late entry closes and is away then (owner rule 2026-11-25 ~11:15 PM
-  // MT), said only while the server sends sitOutLimitHands (rule 20).
+  // 2026-11-26 (owner FIX 2) — and one who is away from the start until late
+  // entry closes is removed then (owner 2026-12-31), said only while the
+  // server sends sitOutLimitHands (rule 20).
   if (isLeagueItem(q)) {
     const note = posInt(q.sitOutLimitHands)
       ? `${ONLINE_LEAGUE_NO_SHOW_TEXT} ${ONLINE_LEAGUE_NO_SHOW_REMOVED_TEXT}`
