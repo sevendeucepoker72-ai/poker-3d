@@ -1633,7 +1633,7 @@ Players move over from the other tables until it has {minTablePlayers}, then pla
 # never there from the start until late entry closed was removed (removal payload noShow: true), never a
 # hand count.
 If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.
-If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.
+If you are away or sitting out for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.
 If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.
 Anyone who is away from the start until late entry closes is removed then.
 because you were away the whole first hour

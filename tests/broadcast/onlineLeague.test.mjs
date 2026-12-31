@@ -330,7 +330,7 @@ test('Online League Rules: own title / subtitle / date, plain ASCII, the drafted
   // past start - never playing 1 hand" (line 1) "or they have to be gone for 20
   // straight hands" (line 2, the server's number) ...
   assert.equal(sched[noShow + 1], 'If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.');
-  assert.equal(sched[noShow + 2], 'If you are away for 20 hands in a row, you are removed and finish in the next place.');
+  assert.equal(sched[noShow + 2], 'If you are away or sitting out for 20 hands in a row, you are removed and finish in the next place.');
   // ... and his older order, which stays (2026-11-25 ~11:15 PM MT: seated before
   // 6 and left without playing a hand still gets the first hour).
   assert.equal(sched[noShow + 3], 'If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.');

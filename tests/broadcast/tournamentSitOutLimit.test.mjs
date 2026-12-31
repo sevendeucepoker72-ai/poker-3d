@@ -425,7 +425,7 @@ const WEEKLY_SHORT = 'While two or more tables are running, a table never plays 
 // hand yet gets the first hour). Word for word, in this order; the number is the
 // league item's own sitOutLimitHands.
 const LEAGUE_GONE_FIRST_HOUR = 'If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.';
-const LEAGUE_GONE_HANDS = 'If you are away for 20 hands in a row, you are removed and finish in the next place.';
+const LEAGUE_GONE_HANDS = 'If you are away or sitting out for 20 hands in a row, you are removed and finish in the next place.';
 const LEAGUE_NOT_BEFORE_7 = 'If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.';
 const LEAGUE_THREE = [LEAGUE_GONE_FIRST_HOUR, LEAGUE_GONE_HANDS, LEAGUE_NOT_BEFORE_7];
 const LEAGUE_NOTE_REMOVED = 'Anyone who is away from the start until late entry closes is removed then.';
@@ -865,7 +865,7 @@ test('canonical-features: every new event / visible string is locked and is a li
     'Players move over from the other tables until it has {minTablePlayers}, then play starts there.',
     // Owner 2026-12-31: the league's two cases, his older first-hour order, and why a no-show was removed.
     LEAGUE_GONE_FIRST_HOUR,
-    'If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.',
+    'If you are away or sitting out for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.',
     LEAGUE_NOT_BEFORE_7,
     LEAGUE_NOTE_REMOVED,
     'because you were away the whole first hour',

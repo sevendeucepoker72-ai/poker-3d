@@ -28,7 +28,8 @@
 //   1. "away from the start until 7:00 PM MT and never play a hand": this order.
 //      It replaces the 7:00 PM rule of 2026-11-25, which also removed somebody
 //      who had been there (signed up at 6:59, or back with I'm back).
-//   2. "away for {sitOutLimitHands} hands in a row": this order too, over the
+//   2. "away or sitting out for {sitOutLimitHands} hands in a row": this order
+//      too ("sitting out": he may be at the table with Sit Out on), over the
 //      older one of 2026-11-25 (FIX 2: 30 hands in a row, every tournament).
 //      The number is 20 here because the SERVER says 20 for a league night (30
 //      for every other tournament); never write a number in this line.
@@ -104,7 +105,7 @@ export const ONLINE_LEAGUE_RULES = [
       },
       {
         needs: ['sitOutLimitHands'],
-        text: 'If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.',
+        text: 'If you are away or sitting out for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.',
       },
       {
         needs: ['sitOutLimitHands'],
