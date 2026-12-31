@@ -1321,8 +1321,8 @@ function App() {
       // handsLimit, else THAT table's mySitOutLimit.handsLimit, else 30 (an
       // older server). Never a number written here.
       // Review fix 2026-11-26 — while 7:00 PM MT is what decides about an
-      // Online League entrant (never there since the start, or already at the
-      // limit inside the first hour) no number is told: the payload's
+      // Online League entrant (the server says so; for whom: the contract in
+      // utils/tournamentSitOut.js) no number is told: the payload's
       // protectedUntil / noShowDue pick the first-hour / no-show wording; a
       // server from before those fields: THAT table's
       // mySitOutLimit.protectedUntil (never another table's count).

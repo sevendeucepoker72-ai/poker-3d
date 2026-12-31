@@ -44,8 +44,9 @@
  * Two of its numbers mean the same wherever they are sent:
  *   handsLimit: that tournament's own limit, 20 on a league night, 30 else;
  *   protectedUntil: 7:00 PM MT (ms) ONLY while that time is what decides about
- *     him: he was never there since the start, or he is already at the limit
- *     inside the first hour. Else null, and handsLeft is the truth to tell.
+ *     him: he was never there since the start; or he was there, has not played
+ *     a hand yet and his hands left run out before it (the server's estimate).
+ *     Else null, and handsLeft is the truth to tell.
  * What is sent:
  *   socket 'tournamentSitOutWarning' {tournamentId, tableId, handsSatOut,
  *     handsLimit, handsLeft, protectedUntil: number|null, message} - once
@@ -104,11 +105,16 @@ export const SHORT_TABLE_WAITING_TEXT = 'Waiting for players to be moved to this
 export const TIMEOUT_SIT_OUT_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again.";
 
 /**
+ * ... and with the limit, where the server enforces it: {hands} is the server's
+ * number in words ("20 hands"). Whole literal (canonical-features greps it).
+ */
+export const TIMEOUT_SIT_OUT_LIMIT_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again. You can't sit out more than {hands} in a row.";
+
+/**
  * Review fix (2026-11-26) - the timeout toast of an Online League entrant while
- * 7:00 PM MT is what decides about him (protectedUntil in the future; owner
- * 2026-12-31: only one who was never there since the start, or who is already
- * at the limit inside the first hour): removal when late entry closes, never a
- * number of hands. Whole literal (canonical-features greps it).
+ * 7:00 PM MT is what decides about him (protectedUntil in the future; who that
+ * is: the contract above): removal when late entry closes, never a number of
+ * hands. Whole literal (canonical-features greps it).
  */
 export const TIMEOUT_SIT_OUT_PROTECTED_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again. If you are still away when late entry closes, you will be removed.";
 
@@ -171,9 +177,8 @@ export function sitOutLimitEnforcedAt(gameState) {
  *   - `toggled.noShowDue === true` (an Online League entrant who was never
  *     there since the start, and 7:00 PM MT is past: removed at this hand's
  *     end whatever his count) -> TIMEOUT_SIT_OUT_NO_SHOW_TEXT;
- *   - `toggled.protectedUntil` in the future (7:00 PM MT is what decides: he
- *     was never there since the start, or he is already at the limit inside
- *     the first hour) -> TIMEOUT_SIT_OUT_PROTECTED_TEXT;
+ *   - `toggled.protectedUntil` in the future (7:00 PM MT is what decides about
+ *     him: the contract above) -> TIMEOUT_SIT_OUT_PROTECTED_TEXT;
  *   - otherwise today's text, plus "You can't sit out more than N hands in a
  *     row." when the server enforces the limit (`limitEnforced`, or the
  *     payload carries one of the fields: only a FIX 2 server sends them).
@@ -205,7 +210,7 @@ export function timeoutSitOutText(limitEnforced, toggled = null, sitOutLimit = n
   const told = posInt(t && t.handsLimit);
   if (!limitEnforced && !sent && told === null) return TIMEOUT_SIT_OUT_TEXT;
   const hands = told || posInt(sitOutLimit && sitOutLimit.handsLimit) || SIT_OUT_LIMIT_HANDS;
-  return `${TIMEOUT_SIT_OUT_TEXT} You can't sit out more than ${handsWord(hands)} in a row.`;
+  return TIMEOUT_SIT_OUT_LIMIT_TEXT.replace('{hands}', handsWord(hands));
 }
 
 /**
@@ -229,10 +234,9 @@ export function readSitOutLimit(raw) {
  * (from gameState.mySitOutLimit): "Come back within 17 hands or you will be
  * removed." (the server's handsLeft) / "Come back this hand or you will be
  * removed." / while protectedUntil is in the future, so 7:00 PM MT is what
- * decides (an Online League entrant who was never there since the start, or
- * who is already at the limit inside the first hour): "If you are still away
- * when late entry closes, you will be removed." '' when the server does not
- * say (today's note).
+ * decides about him (the contract above), whatever handsLeft says: "If you are
+ * still away when late entry closes, you will be removed." '' when the server
+ * does not say (today's note).
  */
 export function sitOutLimitSentence(raw, now = Date.now()) {
   const limit = readSitOutLimit(raw);

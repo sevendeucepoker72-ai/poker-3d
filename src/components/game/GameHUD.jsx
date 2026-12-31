@@ -426,7 +426,7 @@ export default function GameHUD() {
       // Sit & Go fix-all F7 — `prize` (present when the place is paid and final).
       // 2026-11-26 (owner FIX 2) — `reason` 'sat_out_limit' + `handsSatOut`:
       // removed for sitting out (the banner says why; absent = a bust).
-      // Review fix: + `noShow` (a league entrant who had not played a hand, removed when late entry closed).
+      // + `noShow` (owner 2026-12-31: a league entrant never there from the start until late entry closed).
       // 2026-12-27 — his own bust screen waits until the hand that busted him
       // has been on screen (holdUntilWindowEnd always runs it, once). Told
       // while he already plays or watches another table by then: not here.

@@ -176,6 +176,9 @@ test('timeout toast (owner 2026-12-31): N = the payload\'s handsLimit, else that
     assert.ok(s.startsWith("Your time ran out, so you're sitting out."), 'the 98397e0 lock token leads');
     assert.ok(ASCII.test(s), s);
   }
+  // One whole literal (the lock test below looks for it), and only {hands} is filled in.
+  assert.equal(S.TIMEOUT_SIT_OUT_LIMIT_TEXT, SAYS_20.replace('20 hands', '{hands}'));
+  assert.equal(S.timeoutSitOutText(true, toggled({ handsLimit: 1 }), null, NOW), SAYS_20.replace('20 hands', '1 hand'));
 });
 
 test('the league\'s 20 (owner 2026-12-31): the count, the warning and the away line follow the server\'s handsLimit / handsLeft; CONTROL: 30 elsewhere', () => {
@@ -192,6 +195,15 @@ test('the league\'s 20 (owner 2026-12-31): the count, the warning and the away l
   const atLimit = { handsSatOut: 24, handsLimit: 20, handsLeft: 0, protectedUntil: LATER };
   assert.equal(S.sitOutLimitSentence(atLimit, NOW), 'If you are still away when late entry closes, you will be removed.');
   assert.equal(S.sitOutLimitSentence(atLimit, LATER + 1), 'Come back this hand or you will be removed.');
+  // There, but no hand played yet, and his hands left run out before 7:00 PM: the server sends the time, and it
+  // wins over the hands left. One hand left at 6:40 PM is not "this hand": he is not removed before 7:00 PM.
+  for (const [handsSatOut, handsLeft] of [[19, 1], [18, 2], [3, 17]]) {
+    const n = { handsSatOut, handsLimit: 20, handsLeft, protectedUntil: LATER };
+    assert.equal(S.sitOutLimitSentence(n, NOW), 'If you are still away when late entry closes, you will be removed.', `${handsLeft} left`);
+    assert.equal(S.sitOutWarningText(n, NOW),
+      `You have sat out ${handsSatOut} hands in a row. If you are still away when late entry closes, you will be removed from the tournament.`);
+    assert.equal(S.timeoutSitOutText(true, { ...n, noShowDue: false }, null, NOW), S.TIMEOUT_SIT_OUT_PROTECTED_TEXT);
+  }
   // CONTROL: every other tournament, the same calls with its own 30.
   const other = { handsSatOut: 3, handsLimit: 30, handsLeft: 27, protectedUntil: null };
   assert.equal(S.sitOutLimitSentence(other, NOW), 'Come back within 27 hands or you will be removed.');
@@ -596,7 +608,7 @@ test('league removal lines (owner 2026-12-31): the three lines, in order, with t
   // Never there yet (one hand sat out, protectedUntil sent): the protected words, never a count ...
   assert.equal(S.sitOutLimitSentence({ handsSatOut: 1, handsLimit: 20, handsLeft: 19, protectedUntil: LATER }, NOW),
     'If you are still away when late entry closes, you will be removed.');
-  // ... and one who was there since the start, or once 7:00 PM has passed (protectedUntil null): his hands left.
+  // ... and where 7:00 PM is not what decides about him (protectedUntil null): his hands left.
   assert.equal(S.sitOutLimitSentence({ handsSatOut: 1, handsLimit: 20, handsLeft: 19, protectedUntil: null }, NOW),
     'Come back within 19 hands or you will be removed.');
   // No source the player reads ties the removal to arriving, and the league's text holds no number of hands.
@@ -826,7 +838,8 @@ test('canonical-features: every new event / visible string is locked and is a li
   const tokens = [
     'tournamentSitOutWarning',
     'sat_out_limit',
-    "You can't sit out more than",
+    "You can't sit out more than {sitOutLimitHands} hands in a row.",
+    "Your time ran out, so you're sitting out. Tap I'm back to play again. You can't sit out more than {hands} in a row.",
     'You have sat out',
     'hands or you will be removed from the tournament.',
     'Come back this hand or you will be removed.',
@@ -876,6 +889,13 @@ test('canonical-features: every new event / visible string is locked and is a li
     assert.equal(lines.has(gone), false, `stale token: ${gone}`);
     assert.equal(code.includes(gone), false, `still said: ${gone}`);
   }
+  // Review fix 2026-12-31: three places say "You can't sit out more than" (the
+  // weekly rules line, the timeout toast, the warning's fallback), so a lock on
+  // those words alone let the toast lose the server's number unseen. Each lock
+  // line that holds them stands for ONE place.
+  const sitOutLocks = [...lines].filter((l) => !l.startsWith('#') && l.includes("can't sit out more than"));
+  assert.equal(sitOutLocks.length, 2, `the weekly line and the toast: ${sitOutLocks.join(' | ')}`);
+  for (const l of sitOutLocks) assert.equal(code.split(l).length - 1, 1, `locks exactly one place: ${l}`);
   // The earlier locks stay.
   for (const keep of ["Your time ran out, so you're sitting out.", 'tournament-sitout-note', 'afk-away-banner--tournament',
     'is still seated and blinded out until they arrive', 'you are still seated and blinded out.']) {
