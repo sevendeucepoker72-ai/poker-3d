@@ -32,11 +32,12 @@
 //      older one of 2026-11-25 (FIX 2: 30 hands in a row, every tournament).
 //      The number is 20 here because the SERVER says 20 for a league night (30
 //      for every other tournament); never write a number in this line.
-//   3. "not played a hand yet ... never removed before 7:00 PM MT": the older
-//      order of 2026-11-25 ~11:15 PM MT, which stays ("A player who is seated
-//      before 6 and then leaves before never played a hand so they should get
-//      the 1st hour to play a hand"): before 7:00 PM he is not removed at 20
-//      hands either.
+//   3. "not played a hand yet ... never removed for being away before 7:00 PM
+//      MT": the older order of 2026-11-25 ~11:15 PM MT, which stays ("A player
+//      who is seated before 6 and then leaves before never played a hand so
+//      they should get the 1st hour to play a hand"): before 7:00 PM he is not
+//      removed at 20 hands either. "For being away": his blinds can still bust
+//      him before it.
 // They replaced the two lines "If you have not played a hand yet, you have
 // until late entry closes ..." and "Once you have played a hand, you can't sit
 // out more than ...". A no-show is still never "released". The two no-show
@@ -107,7 +108,7 @@ export const ONLINE_LEAGUE_RULES = [
       },
       {
         needs: ['sitOutLimitHands'],
-        text: 'If you have not played a hand yet, you are never removed before 7:00 PM MT.',
+        text: 'If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.',
       },
       'Levels are 10 minutes long, with a 5-minute break after every 5 levels.',
       'All times are Mountain Time (MT).',

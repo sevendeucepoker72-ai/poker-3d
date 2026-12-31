@@ -170,6 +170,14 @@ test('timeout toast (owner 2026-12-31): N = the payload\'s handsLimit, else that
   // While 7:00 PM MT decides, no number is told, whoever sends one ...
   assert.equal(S.timeoutSitOutText(true, toggled({ handsLimit: 20, protectedUntil: LATER }), table(20), NOW), S.TIMEOUT_SIT_OUT_PROTECTED_TEXT);
   assert.equal(S.timeoutSitOutText(true, toggled({ handsLimit: 20, noShowDue: true }), table(20), LATER + 1), S.TIMEOUT_SIT_OUT_NO_SHOW_TEXT);
+  // 2026-12-31: noShowDue is also sent on his LAST hand before the limit, in every tournament (20 / 30): the words say
+  // what happens at this hand's end and name no late entry and no first hour. CONTROL: the hand before, the number.
+  for (const n of [20, 30]) {
+    assert.equal(S.timeoutSitOutText(true, toggled({ protectedUntil: null, noShowDue: true, handsLimit: n }), table(n), NOW), S.TIMEOUT_SIT_OUT_NO_SHOW_TEXT);
+    assert.match(S.timeoutSitOutText(true, toggled({ protectedUntil: null, noShowDue: false, handsLimit: n }), table(n), NOW), new RegExp(`more than ${n} hands in a row`));
+  }
+  assert.match(S.TIMEOUT_SIT_OUT_NO_SHOW_TEXT, /Come back this hand or you will be removed\.$/);
+  assert.doesNotMatch(S.TIMEOUT_SIT_OUT_NO_SHOW_TEXT, /late entry|first hour|7:00/);
   // ... and the server's number is, once it no longer does.
   assert.equal(S.timeoutSitOutText(true, toggled({ handsLimit: 20, protectedUntil: LATER }), null, LATER + 1), SAYS_20);
   for (const s of [SAYS_20, SAYS_30]) {
@@ -268,18 +276,18 @@ test('removal at the league\'s limit says 20 hands in a row, with and without a 
 test('removal of a league no-show (noShow): away from the start until late entry closed, never a hand count; control: the hand-count wording', () => {
   const ns = { tournamentId: 'ol1', position: 9, totalPlayers: 20, reason: 'sat_out_limit', handsSatOut: 22, noShow: true };
   assert.equal(S.satOutRemovedNoShow(ns), true);
-  assert.equal(S.NO_SHOW_REMOVED_TEXT, 'Removed because you were away from the start until late entry closed.');
-  assert.equal(S.bustBannerRemovalLine(ns), 'Removed because you were away from the start until late entry closed.');
+  assert.equal(S.NO_SHOW_REMOVED_TEXT, 'Removed because you were away the whole first hour.');
+  assert.equal(S.bustBannerRemovalLine(ns), 'Removed because you were away the whole first hour.');
   assert.equal(S.satOutRemovedOwnLine('Online League - Sat, Nov 28', 9, S.satOutRemovedHands(ns), undefined, S.satOutRemovedNoShow(ns)),
-    'Online League - Sat, Nov 28: you were removed because you were away from the start until late entry closed, and finished in position 9.');
+    'Online League - Sat, Nov 28: you were removed because you were away the whole first hour, and finished in position 9.');
   assert.equal(S.satOutRemovedOwnLine(null, null, 22, undefined, true),
-    'Your tournament: you were removed because you were away from the start until late entry closed.');
+    'Your tournament: you were removed because you were away the whole first hour.');
   assert.equal(S.satOutRemovedOwnLine('', 9, 22, 'your tournament', true),
-    'your tournament: you were removed because you were away from the start until late entry closed, and finished in position 9.');
+    'your tournament: you were removed because you were away the whole first hour, and finished in position 9.');
   assert.equal(S.satOutRemovedElsewhereText(9, 22, true),
-    'Your tournament has ended: you were removed because you were away from the start until late entry closed, and finished in position 9.');
+    'Your tournament has ended: you were removed because you were away the whole first hour, and finished in position 9.');
   assert.equal(S.satOutRemovedElsewhereText(undefined, 22, true),
-    'Your tournament has ended: you were removed because you were away from the start until late entry closed.');
+    'Your tournament has ended: you were removed because you were away the whole first hour.');
   for (const s of [S.bustBannerRemovalLine(ns), S.satOutRemovedOwnLine('Q', 9, 22, undefined, true), S.satOutRemovedOwnLine('Q', null, 22, undefined, true),
     S.satOutRemovedElsewhereText(9, 22, true), S.satOutRemovedElsewhereText(null, 22, true)]) {
     assert.doesNotMatch(s, /\d+ hands? in a row/, `no hand count: ${s}`);
@@ -329,9 +337,9 @@ test('finished-for-entrant at sign-in: a removal says why (the hands / no-show);
   // An Online League no-show (away from the start until late entry closed): why, never a hand count.
   const ns = { ...fin, tournamentId: 'ol1', tournamentName: 'Online League - Sat, Nov 28', position: 9, handsSatOut: 22, noShow: true };
   assert.equal(S.finishedForEntrantRemovalLine(ns, ns.tournamentName),
-    'Online League - Sat, Nov 28: you were removed because you were away from the start until late entry closed, and finished in position 9.');
+    'Online League - Sat, Nov 28: you were removed because you were away the whole first hour, and finished in position 9.');
   assert.equal(S.finishedForEntrantRemovalLine({ ...ns, position: null }, 'Q'),
-    'Q: you were removed because you were away from the start until late entry closed.', 'place unknown');
+    'Q: you were removed because you were away the whole first hour.', 'place unknown');
   assert.doesNotMatch(S.finishedForEntrantRemovalLine(ns, 'Q'), /\d+ hands? in a row/);
   // noShow not exactly true: the hand-count wording.
   assert.equal(S.finishedForEntrantRemovalLine({ ...ns, noShow: 'true' }, 'Q'),
@@ -418,7 +426,7 @@ const WEEKLY_SHORT = 'While two or more tables are running, a table never plays 
 // league item's own sitOutLimitHands.
 const LEAGUE_GONE_FIRST_HOUR = 'If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.';
 const LEAGUE_GONE_HANDS = 'If you are away for 20 hands in a row, you are removed and finish in the next place.';
-const LEAGUE_NOT_BEFORE_7 = 'If you have not played a hand yet, you are never removed before 7:00 PM MT.';
+const LEAGUE_NOT_BEFORE_7 = 'If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.';
 const LEAGUE_THREE = [LEAGUE_GONE_FIRST_HOUR, LEAGUE_GONE_HANDS, LEAGUE_NOT_BEFORE_7];
 const LEAGUE_NOTE_REMOVED = 'Anyone who is away from the start until late entry closes is removed then.';
 // What they replaced (2026-11-26), never said again.
@@ -604,7 +612,7 @@ test('league removal lines (owner 2026-12-31): the three lines, in order, with t
   assert.equal(S.awaySeatSitOutWarningLine({ handsLimit: 20, protectedUntil: LATER }, NOW),
     'If you are still away when late entry closes, you will be removed from the tournament.');
   assert.equal(S.bustBannerRemovalLine({ reason: 'sat_out_limit', handsSatOut: 4, noShow: true }),
-    'Removed because you were away from the start until late entry closed.');
+    'Removed because you were away the whole first hour.');
   // Never there yet (one hand sat out, protectedUntil sent): the protected words, never a count ...
   assert.equal(S.sitOutLimitSentence({ handsSatOut: 1, handsLimit: 20, handsLeft: 19, protectedUntil: LATER }, NOW),
     'If you are still away when late entry closes, you will be removed.');
@@ -758,7 +766,7 @@ test('lobby line (the REAL tournamentSeatStore): a finished notice with the remo
     assert.equal(STORE.useTournamentSeatStore.getState().awaySeats.length, 0, 'the seat ended');
     keep('ol1', 'Online League - Sat, Nov 28');
     STORE.noteTournamentOver({ tournamentId: 'ol1', finished: true, position: 9, reason: 'sat_out_limit', handsSatOut: 22, noShow: true });
-    assert.equal(notice(), 'Online League - Sat, Nov 28: you were removed because you were away from the start until late entry closed, and finished in position 9.');
+    assert.equal(notice(), 'Online League - Sat, Nov 28: you were removed because you were away the whole first hour, and finished in position 9.');
     // The same words the toast uses (one place, one wording).
     assert.equal(notice(), S.finishedForEntrantRemovalLine({ position: 9, reason: 'sat_out_limit', handsSatOut: 22, noShow: true }, 'Online League - Sat, Nov 28'));
     // Owner 2026-12-31: removed at the league's 20 (the league still runs): his own count.
@@ -767,7 +775,7 @@ test('lobby line (the REAL tournamentSeatStore): a finished notice with the remo
     assert.equal(notice(), 'Online League - Thu, Dec 31: you were removed for sitting out 20 hands in a row and finished in position 6.');
     keep('ol1', 'Online League - Thu, Dec 31');
     STORE.noteTournamentOver({ tournamentId: 'ol1', reason: 'sat_out_limit', handsSatOut: 14, noShow: true });
-    assert.equal(notice(), 'Online League - Thu, Dec 31: you were removed because you were away from the start until late entry closed.', 'a no-show, place unknown');
+    assert.equal(notice(), 'Online League - Thu, Dec 31: you were removed because you were away the whole first hour.', 'a no-show, place unknown');
     // CONTROL: a plain finish (today's per-entrant notice, the room's frame) - today's words.
     keep('wq1', 'Weekly Qualifier - Nov 29');
     STORE.noteTournamentOver({ tournamentId: 'wq1', finished: true, position: 31 });
@@ -860,7 +868,7 @@ test('canonical-features: every new event / visible string is locked and is a li
     'If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.',
     LEAGUE_NOT_BEFORE_7,
     LEAGUE_NOTE_REMOVED,
-    'because you were away from the start until late entry closed',
+    'because you were away the whole first hour',
     // Review fix 2026-11-26: the timeout toast while 7:00 PM MT is what decides (first hour / no-show).
     "Your time ran out, so you're sitting out. Tap I'm back to play again. If you are still away when late entry closes, you will be removed.",
     "Your time ran out, so you're sitting out. Tap I'm back to play again. Come back this hand or you will be removed.",
@@ -869,6 +877,8 @@ test('canonical-features: every new event / visible string is locked and is a li
   // and (owner 2026-12-31) those of the 7:00 PM rule that never asked whether he had been there.
   const replaced = [
     'because you were still away when late entry closed',
+    'because you were away from the start until late entry closed',
+    'If you have not played a hand yet, you are never removed before 7:00 PM MT.',
     'If you have not played a hand yet, you have until late entry closes at 7:00 PM MT. If you are still away then, you are removed and finish in the next place.',
     "Once you have played a hand, you can't sit out more than",
     'hand you are removed and finish in the next place.',

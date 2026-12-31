@@ -1634,13 +1634,14 @@ Players move over from the other tables until it has {minTablePlayers}, then pla
 # hand count.
 If you are away from the start until 7:00 PM MT and never play a hand, you are removed then and finish in the next place.
 If you are away for {sitOutLimitHands} hands in a row, you are removed and finish in the next place.
-If you have not played a hand yet, you are never removed before 7:00 PM MT.
+If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.
 Anyone who is away from the start until late entry closes is removed then.
-because you were away from the start until late entry closed
+because you were away the whole first hour
 # Review fix 2026-11-26, for the owner's 2026-12-31 rule: the timeout toast of a league entrant speaks of late
 # entry only while 7:00 PM MT is what decides about him (sitOutToggled protectedUntil, or the table's
 # mySitOutLimit.protectedUntil: never there since the start, or there, no hand played yet, and his hands left
-# run out before it), and says he goes this hand only to one never there, once 7:00 PM has passed (noShowDue).
+# run out before it), and says he goes this hand (noShowDue) only to one never there, once 7:00 PM has passed,
+# and in every tournament to one on his last hand before the limit.
 # Everybody else is told the number of hands, above (timeoutSitOutText).
 Your time ran out, so you're sitting out. Tap I'm back to play again. If you are still away when late entry closes, you will be removed.
 Your time ran out, so you're sitting out. Tap I'm back to play again. Come back this hand or you will be removed.

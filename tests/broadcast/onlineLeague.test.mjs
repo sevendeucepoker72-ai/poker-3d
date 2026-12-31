@@ -333,7 +333,7 @@ test('Online League Rules: own title / subtitle / date, plain ASCII, the drafted
   assert.equal(sched[noShow + 2], 'If you are away for 20 hands in a row, you are removed and finish in the next place.');
   // ... and his older order, which stays (2026-11-25 ~11:15 PM MT: seated before
   // 6 and left without playing a hand still gets the first hour).
-  assert.equal(sched[noShow + 3], 'If you have not played a hand yet, you are never removed before 7:00 PM MT.');
+  assert.equal(sched[noShow + 3], 'If you have not played a hand yet, you are never removed for being away before 7:00 PM MT.');
   // The two locked no-show lines stay word for word, right before them.
   assert.equal(sched[noShow - 1], 'If you registered but are not online when it starts, you are still seated and blinded out.');
   assert.equal(sched.length, R.rulesPageFor(q).sections.find((s) => s.heading === 'Schedule').rules.length + 3, 'exactly three lines added by the flag');

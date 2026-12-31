@@ -14,8 +14,10 @@
  * him out. After 3 hands in a row sitting out he is warned; at the limit he is
  * REMOVED at that hand's end, placed exactly like a bust (next finishing
  * place, no bounty, prize / points / seat per that place). A voluntary action,
- * I'm back, sitting back in, and a hand he was there for in which the server
- * never had to act end the run; a reconnect alone does not.
+ * I'm back and sitting back in end the run; a walk (everybody folds to him)
+ * leaves it as it is, a reconnect alone does not end it. On a league night two
+ * more things end it: his own tap on "Go to my table", and once the first sign
+ * of him since the start (the hands before he came are not his).
  *
  * The Online League (owner 2026-12-31: "they have to be gone from start time
  * all the way to 1 hour past start - never playing 1 hand or they have to be
@@ -30,10 +32,12 @@
  * get the 1st hour to play a hand"): somebody who has not played a hand yet is
  * never removed before 7:00 PM, not even past the limit; from then on case B
  * holds for him too. "There" = any sign of him after the start: he signed up
- * late or re-entered, acted in a hand, tapped I'm back, sat back in or tapped
- * Sit out, or a sign-in / "Go to my table" put him on his seat. A tab left open
- * since before the start is not one. The server decides all of it
- * (protectedUntil, noShowDue, noShow); nothing here works it out.
+ * late or re-entered, signed in (any device, seat or no seat), acted in a hand,
+ * tapped I'm back, Sit out, Back to Lobby, "Go to my table" or Show, sat back in,
+ * wrote in the table chat or sent an emoji (a night dealt late: he signed up or
+ * was online after 6:00 PM). A tab left open since before the start is not one.
+ * The server decides all of it (protectedUntil, noShowDue, noShow); nothing here
+ * works it out.
  *
  * FIX 1 (poker-server): while 2 or more tables are in play, a table with fewer
  * than 4 players does not deal until balancing brings it to 4 or more.
@@ -67,8 +71,9 @@
  *     removed (review fix 2026-11-26: finishedForEntrantRemovalLine);
  *   'sitOutToggled' {sittingOut: true, reason: 'timeout', tableId,
  *     protectedUntil: number|null, noShowDue: boolean, handsLimit} - the
- *     timeout toast (timeoutSitOutText). noShowDue: case A after 7:00 PM, he
- *     goes at this hand's end. handsLimit is new 2026-12-31: without it the
+ *     timeout toast (timeoutSitOutText). noShowDue: still away at this hand's
+ *     end he goes: case A after 7:00 PM, and (2026-12-31, every tournament)
+ *     his last hand before the limit. handsLimit is new 2026-12-31: without it the
  *     number is that table's mySitOutLimit.handsLimit, else 30. Neither
  *     protectedUntil nor noShowDue (a server from before 2026-11-26's review
  *     fix): that table's mySitOutLimit.protectedUntil, else today's text;
@@ -119,9 +124,9 @@ export const TIMEOUT_SIT_OUT_LIMIT_TEXT = "Your time ran out, so you're sitting 
 export const TIMEOUT_SIT_OUT_PROTECTED_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again. If you are still away when late entry closes, you will be removed.";
 
 /**
- * ... and after 7:00 PM MT for one who was never there since the start (the
- * server's noShowDue): he goes at this hand's end whatever his count. Whole
- * literal.
+ * ... and when he goes at this hand's end (the server's noShowDue): after 7:00
+ * PM MT one who was never there since the start, whatever his count; in every
+ * tournament one whose run reaches the limit with this hand. Whole literal.
  */
 export const TIMEOUT_SIT_OUT_NO_SHOW_TEXT = "Your time ran out, so you're sitting out. Tap I'm back to play again. Come back this hand or you will be removed.";
 
@@ -174,9 +179,10 @@ export function sitOutLimitEnforcedAt(gameState) {
 
 /**
  * The timeout toast ('sitOutToggled' {sittingOut: true, reason: 'timeout'}):
- *   - `toggled.noShowDue === true` (an Online League entrant who was never
- *     there since the start, and 7:00 PM MT is past: removed at this hand's
- *     end whatever his count) -> TIMEOUT_SIT_OUT_NO_SHOW_TEXT;
+ *   - `toggled.noShowDue === true` (still away at this hand's end he is
+ *     removed: an Online League entrant who was never there since the start,
+ *     once 7:00 PM MT is past, whatever his count; in every tournament, one
+ *     on his last hand before the limit) -> TIMEOUT_SIT_OUT_NO_SHOW_TEXT;
  *   - `toggled.protectedUntil` in the future (7:00 PM MT is what decides about
  *     him: the contract above) -> TIMEOUT_SIT_OUT_PROTECTED_TEXT;
  *   - otherwise today's text, plus "You can't sit out more than N hands in a
@@ -287,15 +293,15 @@ export function satOutRemovedHands(data) {
  * hour past start - never playing 1 hand"; somebody who was there once is only
  * ever removed at the limit). He goes at the first hand end after 7:00 PM MT
  * WHATEVER his count, so a hand count (his real 14) would not say why: the
- * lines below say "because you were away from the start until late entry
- * closed" instead. Absent / not true = the hand-count wording.
+ * lines below say "because you were away the whole first hour" instead.
+ * Absent / not true = the hand-count wording.
  */
 export function satOutRemovedNoShow(data) {
   return !!data && typeof data === 'object' && data.reason === SAT_OUT_LIMIT_REASON && data.noShow === true;
 }
 
 /** Why a no-show was removed (the bust banner's reason line). Whole literal. */
-export const NO_SHOW_REMOVED_TEXT = 'Removed because you were away from the start until late entry closed.';
+export const NO_SHOW_REMOVED_TEXT = 'Removed because you were away the whole first hour.';
 
 /**
  * The bust banner's reason line: "Removed for sitting out 20 hands in a
@@ -313,17 +319,17 @@ export function bustBannerRemovalLine(elim) {
  * and finished in position 7." (`hands` = his own count; the caller adds the
  * prize). `fallbackName`: the word used when there is no name (the toast's
  * 'Your tournament'; the lobby passes its own seat name). `noShow`
- * (satOutRemovedNoShow): "...: you were removed because you were away from the
- * start until late entry closed, and finished in position 7." Whole literals
- * (canonical-features greps them).
+ * (satOutRemovedNoShow): "...: you were removed because you were away the whole
+ * first hour, and finished in position 7." Whole literals (canonical-features
+ * greps them).
  */
 export function satOutRemovedOwnLine(name, position, hands, fallbackName = 'Your tournament', noShow = false) {
   const n = (typeof name === 'string' && name.trim()) || fallbackName;
   const pos = posInt(position);
   if (noShow === true) {
     return pos
-      ? `${n}: you were removed because you were away from the start until late entry closed, and finished in position ${pos}.`
-      : `${n}: you were removed because you were away from the start until late entry closed.`;
+      ? `${n}: you were removed because you were away the whole first hour, and finished in position ${pos}.`
+      : `${n}: you were removed because you were away the whole first hour.`;
   }
   const h = posInt(hands) || SIT_OUT_LIMIT_HANDS;
   return pos
@@ -351,8 +357,8 @@ export function satOutRemovedElsewhereText(position, hands, noShow = false) {
   const pos = posInt(position);
   if (noShow === true) {
     return pos
-      ? `Your tournament has ended: you were removed because you were away from the start until late entry closed, and finished in position ${pos}.`
-      : 'Your tournament has ended: you were removed because you were away from the start until late entry closed.';
+      ? `Your tournament has ended: you were removed because you were away the whole first hour, and finished in position ${pos}.`
+      : 'Your tournament has ended: you were removed because you were away the whole first hour.';
   }
   const h = posInt(hands) || SIT_OUT_LIMIT_HANDS;
   return pos
