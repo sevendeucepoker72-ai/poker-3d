@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { io } from 'socket.io-client';
 import { miniIo, until } from './helpers/miniIo.mjs';
 import {
-  ANSWER_MAX_MS, ANSWER_MS, createAliveCheck, FIRST_MOMENT_MS, QUIET_IN_HAND_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS,
+  ANSWER_MAX_MS, ANSWER_MS, askServer, createAliveCheck, FIRST_MOMENT_MS, QUIET_IN_HAND_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS,
   reconnectNow, roundTripOf, TRY_GRACE_MS, watchTries,
 } from '../../src/services/reconnectNow.js';
 import { seatHintOf } from '../../src/utils/tableFlows.js';
@@ -42,6 +42,40 @@ test('the phone wakes up in the middle of the pause: connect() does nothing, rec
     assert.ok(await until(() => heard.length === 1), 'the same socket: its listeners hear it');
     assert.equal(reconnectNow(sock), 'connected', 'nothing to do');
     assert.equal(reconnectNow(null), 'none');
+  } finally { sock.disconnect(); await srv.close(); }
+});
+
+test('the question: socket.io answers it, the game does not hear it and this page does not either', async () => {
+  const srv = await miniIo();
+  const sock = client(srv.port);
+  try {
+    assert.ok(await until(() => sock.connected));
+    const heard = [];
+    sock.onAny((ev) => heard.push(ev));
+    for (const ev of ['connect', 'disconnect', 'connect_error']) sock.on(ev, () => heard.push(ev));
+    let packets = 0;
+    sock.io.engine.on('packet', () => { packets += 1; });
+    for (let i = 1; i <= 5; i += 1) {
+      assert.equal(askServer(sock), true);
+      assert.ok(await until(() => packets === i), 'a sign of life');
+    }
+    assert.equal(srv.last().asked, 5);
+    assert.deepEqual([srv.last().got, heard, sock.connected, srv.conns.length], [[], [], true, 1]);
+    for (const nothing of [null, {}, { io: {} }, { io: { engine: {} } }]) assert.equal(askServer(nothing), false, 'nothing to ask with: nothing is ever cut');
+  } finally { sock.disconnect(); await srv.close(); }
+});
+
+test('what the page learns when its dead connection is given up goes into the handshake of that very try', async () => {
+  const srv = await miniIo();
+  const sock = client(srv.port);
+  let learned = 'nothing';
+  sock.on('disconnect', () => { learned = 'no seat'; });
+  watchTries(sock, { beforeTry: () => { sock.auth = { learned }; } });
+  try {
+    assert.ok(await until(() => sock.connected));
+    assert.equal(reconnectNow(sock, { evenIfConnected: true }), 'fresh');
+    assert.ok(await until(() => srv.conns.length === 2 && sock.connected && srv.last().auth));
+    assert.deepEqual(srv.last().auth, { learned: 'no seat' });
   } finally { sock.disconnect(); await srv.close(); }
 });
 

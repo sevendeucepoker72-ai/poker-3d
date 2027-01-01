@@ -14,9 +14,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const SRC = fs.readFileSync(path.join(ROOT, 'public/sw.js'), 'utf8');
 const ORIGIN = 'https://americanpubpoker.online';
 
-function loadWorker() {
+function loadWorker(windows = []) {
   const handlers = {};
   const shown = [];
+  const opened = [];
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (ev, fn) => { handlers[ev] = fn; },
@@ -29,7 +30,7 @@ function loadWorker() {
         shown.push({ title, options });
       },
     },
-    clients: { claim: async () => {} },
+    clients: { claim: async () => {}, matchAll: async () => windows, openWindow: async (url) => { opened.push(url); } },
     skipWaiting: () => {},
   };
   const ctx = vm.createContext({
@@ -43,7 +44,7 @@ function loadWorker() {
     atob,
   });
   vm.runInContext(SRC, ctx, { filename: 'sw.js' });
-  return { handlers, shown };
+  return { handlers, shown, opened };
 }
 
 async function push(w, payload) {
@@ -73,4 +74,24 @@ test('a normal push keeps its vibrate pattern (payload first, else the default)'
   assert.equal(w.shown[0].options.silent, false);
   assert.deepEqual(Array.from(w.shown[0].options.vibrate), [200, 100, 200]);
   assert.deepEqual(Array.from(w.shown[1].options.vibrate), [300]);
+});
+
+// 2027-01-01 (league audit of five nights): "Your Turn!" has no page of its own ('/').
+test('a tap on a notice: the app that is open comes to the front and is not loaded again in the middle of his turn', async () => {
+  const tap = async (w, data) => {
+    let pending = null;
+    w.handlers.notificationclick({ notification: { close() {}, data }, action: '', waitUntil: (p) => { pending = p; } });
+    await pending;
+  };
+  const did = [];
+  const open = [{ url: `${ORIGIN}/`, focus: () => did.push('front'), navigate: (to) => did.push(to) }];
+  for (const data of [{ url: '/' }, {}, undefined, { url: `${ORIGIN}/` }, { url: 'https://elsewhere.example/x' }]) {
+    await tap(loadWorker(open), data);
+    assert.deepEqual(did.splice(0), ['front'], JSON.stringify(data));
+  }
+  await tap(loadWorker(open), { url: '/?tournament=abc' });
+  assert.deepEqual(did.splice(0), ['front', '/?tournament=abc'], 'a notice with a page of its own still opens it');
+  const closed = loadWorker([]);
+  await tap(closed, { url: '/' });
+  assert.deepEqual(closed.opened, ['/'], 'the app is not open: it is opened');
 });

@@ -39,6 +39,21 @@ export const ANSWER_MAX_MS = 12_000;
 /** Heard only this soon after the question: it may have been waiting in the phone (a slow one reads for a second or more), so it is asked once more. */
 export const FIRST_MOMENT_MS = 2_000;
 
+/**
+ * The question: "let me into a room that does not exist". socket.io itself refuses it at once
+ * ("Invalid namespace", some 50 bytes), on every version of the server and before any game code,
+ * so the answer moves nothing in this app. (The table's state, asked for while the result of a
+ * hand was up, ran its banner, its confetti and his hand count a second time; the table list is
+ * 10 KB.) A namespace with this name must never exist on the server.
+ */
+export const QUESTION = '0/are-you-there,';
+export function askServer(sock) {
+  const engine = sock && sock.io && sock.io.engine;
+  if (!engine || typeof engine.write !== 'function') return false; // another client version: nothing asked, nothing cut
+  engine.write(QUESTION);
+  return true;
+}
+
 /** While the sign of life of a new connection is on its way: look this often whether the page itself runs. */
 const BEAT_MS = 100;
 
@@ -106,17 +121,17 @@ export function reconnectNow(sock, { evenIfConnected = false, now = Date.now } =
   const t = tries.get(mgr);
   if (!sock.connected && (state === 'opening' || state === 'open')
       && t && (!t.opened || now() - t.at < TRY_GRACE_MS)) return 'on_the_wire';
-  prepare(t);
   if (t) t.at = now();
   // disconnect() ends the pause (or the stale try) and resets it; connect() opens at once.
   // What was emitted meanwhile stays buffered and goes out on 'connect'.
   sock.disconnect();
+  prepare(t); // (after the 'disconnect' listeners: what the page learns there belongs into the handshake)
   sock.connect();
   return 'fresh';
 }
 
 /**
- * "Connected" but dead. `ask()` sends a question the server always answers and
+ * "Connected" but dead. `ask()` sends a question the server always answers (askServer) and
  * returns true (false = nothing to ask with). `dead()` is called when neither the
  * answer nor anything else arrived.
  *   opened(engine, roundTripMs)  on every 'connect': follow this connection's packets

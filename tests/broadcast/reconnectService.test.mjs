@@ -15,7 +15,6 @@ const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const srv = await miniIo({
   onEvent: (c, ev, p) => {
     if (ev === 'requestState') c.emit('gameState', { full: true, state: { tableId: 'T1', stateVersion: c.version ?? 7 } });
-    if (ev === 'getTableList') c.emit('tableList', []);
   },
 });
 
@@ -40,6 +39,9 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
   appType: 'custom',
 });
+const realNow = Date.now;
+let jump = 0;                                              // time that passes at once (the module keeps the clock it finds here)
+Date.now = () => realNow() + jump;
 const real = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, log: console.log, warn: console.warn };
 globalThis.setTimeout = (f, ms, ...a) => real.setTimeout(f, ms === 4_000 ? 400 : ms, ...a);
 globalThis.setInterval = (f, ms, ...a) => { const t = real.setInterval(f, ms, ...a); t.unref(); return t; };
@@ -64,7 +66,7 @@ const seatBack = (c, over = {}) => { c.emit('reconnectedToTable', { tableId: 'T1
 test('a tap on a connection that is dead without knowing it: a fresh connection, and the same tap once the seat is back', async () => {
   assert.ok(await until(() => sock.connected));
   const first = srv.last();
-  assert.equal(first.auth.previous, undefined, 'the page had no connection before');
+  assert.deepEqual(first.auth, { previous: [] }, 'the page had no connection before, and says so: a page that says nothing is an older app');
   first.silent = true;
   const r = S.emitPlayerAction('call', 200, 7);
   assert.equal(r.sent, true, 'it looked connected');
@@ -214,11 +216,14 @@ test('"I\'m back" on a dead connection is sent again once the seat is back; an a
 test('the app comes back to the front: a dead connection is found out, a live one is only asked', async () => {
   const c = srv.last();
   const n = srv.conns.length;
+  const before = { asked: c.asked, got: c.got.length };
   comesBack();
-  assert.ok(await until(() => sent(c, 'requestState').length >= 1));
+  assert.ok(await until(() => c.asked > before.asked));
   await wait(1_500);                                       // (a quick answer is asked for once more)
   assert.equal(srv.conns.length, n, 'alive: nothing happens');
-  assert.ok(sent(c, 'requestState').length <= 3);
+  assert.ok(c.asked - before.asked <= 2, `${c.asked - before.asked} questions`);
+  assert.deepEqual(c.got.slice(before.got), [['requestState', { tableId: 'T1', wasSeated: true }], ['requestState', { tableId: 'T1', wasSeated: true }]],
+    'and the picture of the table once for each of the two window events, as always');
   c.silent = true;
   comesBack();
   const t = await until(() => srv.conns.length === n + 1, 2_000);
@@ -256,8 +261,9 @@ test('in the lobby too, and after a tap for the seat there: a dead connection is
   S.setResyncHint(() => null);                              // no table on the screen
   let c = srv.last();
   let n = srv.conns.length;
+  const asked = c.asked;
   comesBack();
-  assert.ok(await until(() => sent(c, 'getTableList').length >= 1), 'asked for the list of tables: everybody gets an answer');
+  assert.ok(await until(() => c.asked > asked), 'asked');
   await wait(1_500);
   assert.equal(srv.conns.length, n, 'alive: nothing happens');
   c.silent = true;
@@ -268,6 +274,86 @@ test('in the lobby too, and after a tap for the seat there: a dead connection is
   S.checkConnection();                                      // "Go to my table"
   assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 2_500));
   S.setResyncHint(() => ({ tableId: 'T1', wasSeated: true }));
+});
+
+test('a quiet table is asked about without touching the game: no picture of the table, no list, no event at all', async () => {
+  S.setSeatHint(() => ({ seated: true, inHand: true }));
+  try {
+    const c = await nextConnection();
+    const n = srv.conns.length;
+    for (let i = 0; i < 2; i += 1) {
+      const { asked } = c;
+      jump += 6_100;                                       // nothing heard for six seconds of a hand
+      assert.ok(await until(() => c.asked > asked, 3_000), 'asked');
+      await wait(1_500);                                   // (a quick answer is asked for once more)
+    }
+    const { asked } = c;
+    S.emitSeatWish('playerBack', {});
+    S.checkConnection();
+    assert.ok(await until(() => c.asked > asked), 'a tap for the seat asks too');
+    await wait(900);
+    assert.deepEqual(c.got, [['playerBack', {}]], 'the game hears only what he tapped (a full table state while a result is up ran its banner and his hand count twice)');
+    assert.equal(srv.conns.length, n, 'alive: nothing happens');
+    c.emit('sitOutToggled', { sittingOut: false });
+    await wait(30);
+  } finally { S.setSeatHint(null); }
+});
+
+test('Sit Out / I\'m back after a drop: the newest goes last, and a Sit Out for a table that is gone never reaches the seat he has', async () => {
+  const wishes = (c) => c.got.filter(([ev]) => ev === 'sitOut' || ev === 'playerBack');
+  const on = async (taps, seat) => {
+    await nextConnection();                                 // (one that began with the true clock)
+    srv.last().ws.terminate();
+    assert.ok(await until(() => !sock.connected));
+    const n = srv.conns.length;
+    for (const [ev, p] of taps) S.emitSeatWish(ev, p);
+    assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 4_000));
+    const c = srv.last();
+    seatBack(c, seat);
+    await wait(80);
+    const got = wishes(c);
+    c.emit('sitOutToggled', { sittingOut: false });
+    for (const [, p] of taps) if (p.tableId) c.emit('sitOutToggled', { sittingOut: false, tableId: p.tableId });
+    await wait(30);
+    return got;
+  };
+  const OUT = { sittingOut: true };
+  assert.deepEqual(await on([['sitOut', { ...OUT, tableId: 'X9' }], ['sitOut', { ...OUT, tableId: 'T1' }], ['playerBack', { tableId: 'T1' }]]),
+    [['playerBack', { tableId: 'T1' }]], 'X9 was an extra cash table: it ended with the connection');
+  assert.deepEqual(await on([['sitOut', OUT], ['playerBack', { tableId: 'T1' }], ['sitOut', OUT]]),
+    [['playerBack', { tableId: 'T1' }], ['sitOut', OUT]], 'his last word is the one that counts');
+  assert.deepEqual(await on([['playerBack', { tableId: 'T1' }]], { tableId: 'T2' }),
+    [['playerBack', { tableId: 'T1' }]], 'the tournament moved him meanwhile: he is back at the new table (the server knows his seat)');
+});
+
+test('an idle window whose line died without a word (found by its own question) says it had no seat on that very try', async () => {
+  const clock = Date.now;
+  let skip = 0;
+  Date.now = () => clock() + skip;
+  S.setResyncHint(() => null);                              // in the lobby
+  let hint = { seated: false };
+  S.setSeatHint(() => hint);
+  const signedIn = async (c) => { c.emit('loginResult', { success: true }); await wait(30); skip += 11_000; };
+  const foundDead = async () => {
+    const n = srv.conns.length;
+    srv.last().silent = true;
+    comesBack();
+    assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 3_000));
+    return srv.last();
+  };
+  try {
+    await signedIn(await nextConnection());
+    let c = await foundDead();
+    assert.equal(c.auth.seated, false, 'signed in for a while, and no seat (old: only from the next try on)');
+    hint = { seated: true };                                // he sat down here after all
+    await signedIn(c);
+    c = await foundDead();
+    assert.equal('seated' in c.auth, false, 'it has one');
+  } finally {
+    Date.now = clock;
+    S.setSeatHint(null);
+    S.setResyncHint(() => ({ tableId: 'T1', wasSeated: true }));
+  }
 });
 
 test('an idle window that comes back by itself says it had no seat; one that may have a seat never says so', async () => {
@@ -359,7 +445,7 @@ test('a sign-out carries nothing over to the next person', async () => {
   S.disconnect();
   assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 4_000));
   assert.equal(S.hasPendingAction(), false);
-  assert.deepEqual(srv.last().auth, {}, 'no token, none of his connections');
+  assert.deepEqual(srv.last().auth, { previous: [] }, 'no token, none of his connections');
   seatBack(srv.last());
   await wait(100);
   assert.deepEqual([actions(srv.last()), sent(srv.last(), 'playerBack')], [[], []]);

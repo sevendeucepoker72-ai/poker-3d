@@ -300,7 +300,9 @@ self.addEventListener('notificationclick', (e) => {
       });
       if (existing) {
         existing.focus();
-        existing.navigate?.(target);
+        // (a notice without a page of its own only brings the app to the front: loading it
+        // again took him out of his seat for the last seconds before the cards)
+        if (target !== '/') existing.navigate?.(target);
       } else {
         await clients.openWindow(target);
       }

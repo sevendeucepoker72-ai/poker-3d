@@ -2,7 +2,7 @@ import { io } from 'socket.io-client';
 import { getAuthToken } from './tokenStorage';
 import { watchOutgoingSeatEmits } from './leftTables';
 import {
-  createAliveCheck, QUIET_IN_HAND_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS, reconnectNow, roundTripOf, watchTries,
+  askServer, createAliveCheck, QUIET_IN_HAND_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS, reconnectNow, roundTripOf, watchTries,
 } from './reconnectNow';
 import { SERVER_URL } from '../config';
 
@@ -202,14 +202,20 @@ export const hasPendingAction = () => !!_pendingAction;
 const SEAT_WISH_TTL_MS = 30_000;
 const _seatWishes = new Map(); // tableId | '' (his main seat) -> { ev, payload, at }
 export const emitSeatWish = (ev, payload = {}) => {
-  _seatWishes.set(payload.tableId || '', { ev, payload, at: Date.now() });
+  const table = payload.tableId || '';
+  _seatWishes.delete(table); // (the newest goes last: the same seat can be '' and its table's id)
+  _seatWishes.set(table, { ev, payload, at: Date.now() });
   if (!socket?.connected) return;
   socket.emit(ev, payload);
   alive.check();
 };
-function resendSeatWishes() {
+function resendSeatWishes(back) {
   for (const [table, w] of [..._seatWishes]) {
-    if (Date.now() - w.at > SEAT_WISH_TTL_MS) { _seatWishes.delete(table); continue; }
+    // A Sit Out for an extra table: that seat ended with the connection, and the server would
+    // take it for the seat he has left. ("I'm back" there does no harm, and it is the right
+    // thing when the tournament moved him to another table meanwhile.)
+    const elsewhere = table && back && table !== back && w.ev === 'sitOut' && w.payload.sittingOut === true;
+    if (elsewhere || Date.now() - w.at > SEAT_WISH_TTL_MS) { _seatWishes.delete(table); continue; }
     console.warn('[socketService] sent again after the seat was restored:', w.ev);
     socket.emit(w.ev, w.payload);
   }
@@ -248,7 +254,8 @@ export const getConnectionStatus = () => ({ status: _connectionStatus, error: _c
 //     A server that still holds the seat on one of them (a phone that changed
 //     networks) lets it go at once instead of asking it first. All of them: a
 //     line that breaks again before the sign-in got through must still name the
-//     one with the seat.
+//     one with the seat. ALWAYS said ([] on a fresh page): a page that says nothing
+//     is an app from before 2027-01-01, and the server lets it ask for less.
 //   seated: false  this page sat signed in for a while and had no seat. An idle
 //     second window that only came back by itself must not be handed the seat of
 //     the phone he plays on because that one is silent for a few seconds. Said
@@ -271,7 +278,7 @@ function prepareHandshake() {
   try {
     const said = { ...(socket.auth || {}) };
     delete said.seated;
-    if (_ownIds.length) said.previous = [..._ownIds];
+    said.previous = [..._ownIds];
     if (_seatless) said.seated = false;
     socket.auth = said;
     const latestToken = getAuthToken();
@@ -324,7 +331,7 @@ export const connectToServer = () => {
     // can take another few seconds on top. 10s was causing the socket to
     // abort mid-handshake, making every login feel like a timeout.
     timeout: 20_000,
-    auth: token ? { token } : undefined,
+    auth: { ...(token ? { token } : {}), previous: [] }, // (always there, see prepareHandshake)
   });
   guardNeverEmittedEvents(socket); // U7 — never 'logout' (see above)
   // S2 round 2 (V3) — an emit that can seat this socket somewhere ends the
@@ -366,7 +373,7 @@ export const connectToServer = () => {
     const back = data && data.tableId;
     if (_pendingAction && _pendingAction.onTable && back && back !== _pendingAction.onTable) dropPendingAction('other_table');
     flushPendingAction('seat_restored');
-    resendSeatWishes();
+    resendSeatWishes(back);
   });
   // 2027-01-01 — the seat is his but still held by his own older connection,
   // which the server is asking right now: it comes in a few seconds, not with
@@ -533,7 +540,7 @@ export const disconnect = () => {
   try { socket.disconnect(); } catch { /* ignore */ }
   _ownIds = [];
   _seatless = false;
-  try { if (socket.auth) { const { token: _t, previous: _p, seated: _s, ...rest } = socket.auth; socket.auth = rest; } } catch { /* ignore */ }
+  try { if (socket.auth) { const { token: _t, seated: _s, ...rest } = socket.auth; socket.auth = { ...rest, previous: [] }; } } catch { /* ignore */ }
   try { socket.connect(); } catch { /* ignore */ }
 };
 
@@ -580,18 +587,11 @@ const seatHint = () => {
 const BIG_ANSWER_MS = 30_000;
 let _bigAnswerSince = 0;
 
-// 2027-01-01 (league audit) — "connected" but dead (reconnectNow.js 2): asked with something
-// the server always answers ('requestState' with a table on screen, the table list on every
-// other one: he may be waiting in the lobby for the league to start); no answer = a fresh
-// connection, and the re-auth on 'connect' brings the seat back.
+// 2027-01-01 (league audit) — "connected" but dead (reconnectNow.js 2), on every screen (he may
+// be waiting in the lobby for the league to start): no answer = a fresh connection, and the
+// re-auth on 'connect' brings the seat back.
 const alive = createAliveCheck({
-  ask: () => {
-    if (!_socket) return false;
-    const p = resyncPayload();
-    if (p) _socket.emit('requestState', p);
-    else _socket.emit('getTableList');
-    return true;
-  },
+  ask: () => askServer(_socket),
   quietMs: () => (seatHint().inHand === true ? QUIET_IN_HAND_MS : QUIET_MS),
   // A silence that proves nothing yet: the big answer is still on its way, or he holds an extra
   // cash table, which ends with the connection (the server cashes it out): twice as long for him.
@@ -619,13 +619,13 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       // arrives via the server's reconnect path.
       // (2027-01-01: connect() alone did nothing while that pause ran.)
       try { reconnectNow(_socket); } catch { /* ignore */ }
-    } else if (!alive.check() || !resyncPayload()) {
+    } else {
+      alive.check(); // is it alive at all? (this question moves nothing on the screen)
       // 2026-06-12 — Still connected, but the render loop was frozen while the
       // tab was hidden, so the table can look a few frames stale. Pull a fresh
       // full snapshot so we snap to the live hand instead of catching up
       // frame-by-frame. (Server handler: socket.on('requestState').)
       // F155 — with the table on screen (an older server ignores it).
-      // (2027-01-01: with a table on screen the check above just asked for that.)
       try {
         // (Always an object: a payload-taking server handler refuses a
         // missing one; an older server ignores it.)

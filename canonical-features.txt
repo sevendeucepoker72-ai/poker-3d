@@ -1844,5 +1844,6 @@ Seat-winning places end here
 # lost with it: a dead connection is found out in about 4 s, an action / Sit Out / I'm back nothing answered is sent
 # again once the seat is back, and a seat still held by his older connection is waited for (AGENT.md rule 36).
 connected but silent: starting a fresh connection
+0/are-you-there,
 sent again after the seat was restored
 seatHeldByOldConnection

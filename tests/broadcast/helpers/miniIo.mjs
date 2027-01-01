@@ -9,7 +9,7 @@ export async function miniIo({ port = 0, onEvent = () => {} } = {}) {
   await new Promise((ok, no) => { wss.once('listening', ok); wss.once('error', no); });
   const conns = [];
   wss.on('connection', (ws) => {
-    const c = { ws, sid: null, auth: null, silent: false, closed: false, got: [], at: Date.now() };
+    const c = { ws, sid: null, auth: null, silent: false, closed: false, got: [], asked: 0, at: Date.now() };
     conns.push(c);
     const raw = (text) => { if (!c.silent && ws.readyState === 1) ws.send(text); };
     c.emit = (ev, ...args) => raw(`42${JSON.stringify([ev, ...args])}`);
@@ -17,6 +17,10 @@ export async function miniIo({ port = 0, onEvent = () => {} } = {}) {
     ws.on('error', () => { /* a cut connection */ });
     ws.on('message', (buf) => {
       const text = String(buf);
+      // A namespace nobody made: socket.io refuses it by itself and the connection goes on (on the
+      // real server: poker-server tests/heldSeatProbeReal.test.ts).
+      const room = /^40(\/[^,]+),/.exec(text);
+      if (room) { c.asked += 1; raw(`44${room[1]},${JSON.stringify({ message: 'Invalid namespace' })}`); return; }
       if (text.startsWith('40')) {
         c.auth = text.length > 2 ? JSON.parse(text.slice(2)) : {};
         c.sid = `s${conns.length}`;
