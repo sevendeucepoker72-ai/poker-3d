@@ -69,7 +69,7 @@ test('a try that only just began, and the very first one of the page, are left a
   const sock = { connected: false, io: mgr, connect: () => calls.push('connect'), disconnect: () => calls.push('disconnect') };
   let t = 1_000;
   const now = () => t;
-  watchTries(sock, { now });
+  watchTries(sock, { now, later: () => {} });
   t += 15_000;
   assert.equal(reconnectNow(sock, { now }), 'on_the_wire', 'a slow phone: the page is still opening its first connection');
   on.open();                                                // it had one
@@ -94,23 +94,35 @@ test('a try the server just answered is left alone: on a slow line it may be one
   const sock = { connected: false, io: mgr, connect: () => calls.push('connect'), disconnect: () => calls.push('disconnect') };
   let t = 1_000;
   const now = () => t;
-  watchTries(sock, { now });
+  const timers = [];
+  const run = (ms) => { const end = t + ms; for (;;) { timers.sort((a, b) => a.at - b.at); if (!timers.length || timers[0].at > end) break; const x = timers.shift(); t = Math.max(t, x.at); x.f(); } t = end; };
+  watchTries(sock, { now, later: (f, ms) => timers.push({ at: t + ms, f }) });
   assert.equal(roundTripOf(sock, now), 0, 'nothing known yet');
-  t += 4_500;
+  run(4_500);
   mgr._readyState = 'open';
   on.open();                                                // the page's very first one: the engine is open, the server's word is not here yet
-  t += TRY_GRACE_MS - 1;
+  run(TRY_GRACE_MS - 1);
   assert.equal(reconnectNow(sock, { now }), 'on_the_wire');
   assert.equal(roundTripOf(sock, now), TRY_GRACE_MS - 1, 'one round trip, known when it connects');
+  run(1_000);
+  assert.equal(timers.length, 0, 'and nothing goes on counting');
   on.reconnect_attempt();                                   // later: a drop, and a new try
-  t += 5_000;
+  run(5_000);
   on.open();
-  t += 1_500;
+  run(1_500);
   assert.equal(reconnectNow(sock, { now }), 'on_the_wire', 'a window event 6.5 s into the try, 1.5 s after the engine opened');
-  t += TRY_GRACE_MS;
+  run(TRY_GRACE_MS);
   assert.equal(reconnectNow(sock, { now }), 'fresh', 'that one hangs');
   assert.deepEqual(calls, ['disconnect', 'connect']);
   assert.equal(roundTripOf(null), 0);
+  // a quick line, but the phone is busy for two and a half seconds with its first screen: the line is not called slow
+  on.open();
+  run(40);
+  t += 2_500;                                               // (the page does not run)
+  assert.ok(roundTripOf(sock, now) <= 400, 'only the time in which it ran');
+  on.open();                                                // opened, and never a word: the counting ends by itself
+  run(120_000);
+  assert.equal(timers.length, 0);
 });
 
 test('the tries go on for about five minutes, never more than five seconds (and a half) apart', () => {
@@ -153,6 +165,13 @@ test('what the page knows about his seat: seated, in a hand, an extra cash table
     assert.deepEqual(seatHintOf(at(over)), { seated: true, inHand: false, extra: false }, JSON.stringify(over));
   }
   assert.equal(seatHintOf(at({ tournamentClock: { paused: false } })).inHand, true);
+  // a break, and the ten minutes before the first cards: from 30 s before its end, and when it should be over by now
+  const end = 1_900_000_000_000;
+  for (const field of ['resumesAt', 'dealsAt']) {
+    const held = (left, more) => seatHintOf(at({ phase: 'WaitingForPlayers', tournamentClock: { paused: true, [field]: end, ...more } }), 'table', end - left).inHand;
+    assert.deepEqual([held(300_000), held(31_000), held(29_000), held(0), held(-120_000)], [false, false, true, true, true], field);
+    assert.deepEqual([held(-9_000, { skewMs: 60_000 }), held(-31_000, { skewMs: 60_000 })], [false, true], 'the server\'s clock counts');
+  }
   const tabs = (extraSeat) => new Map([['T1', at({})], ['T2', { ...at({ tableId: 'T2', yourSeat: extraSeat }), extra: true }]]);
   assert.deepEqual(seatHintOf(at({}, { activeTables: tabs(5) })), { seated: true, inHand: true, extra: true });
   assert.equal(seatHintOf(at({}, { activeTables: tabs(-1) })).extra, false, 'only watched');

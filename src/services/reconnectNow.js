@@ -31,7 +31,7 @@ export const RECONNECT_DELAY_MAX_MS = 5_000;
 export const RECONNECT_ATTEMPTS = 60;
 /** Nothing at all heard for this long on a connection that carries a ping every 20 s: ask. */
 export const QUIET_MS = 24_000;
-/** The same while a hand is being played at his table: his turn may have begun on the other side. */
+/** The same while a hand is being played at his table, or cards come within half a minute: his turn may have begun on the other side. */
 export const QUIET_IN_HAND_MS = 6_000;
 /** No answer in this long: the connection is dead. On a slow line three of its round trips, at most ANSWER_MAX_MS. */
 export const ANSWER_MS = 4_000;
@@ -39,26 +39,53 @@ export const ANSWER_MAX_MS = 12_000;
 /** Heard only this soon after the question: it may have been waiting in the phone (a slow one reads for a second or more), so it is asked once more. */
 export const FIRST_MOMENT_MS = 2_000;
 
-const tries = new WeakMap(); // Manager -> { at: when the try on the wire began (or last got an answer), opened: this page had a connection, openAt, beforeTry }
+/** While the sign of life of a new connection is on its way: look this often whether the page itself runs. */
+const BEAT_MS = 100;
+
+const tries = new WeakMap(); // Manager -> { at: when the try on the wire began (or last got an answer), opened: this page had a connection, beforeTry, ran / beatAt / beats: see roundTripOf }
 
 /**
  * Once per socket, right after `io(...)`: remembers when each try began.
  * `beforeTry` runs before every try, socket.io's own ('reconnect_attempt') and
  * a fresh one of ours (the caller refreshes the handshake's sign-in token there).
  */
-export function watchTries(sock, { beforeTry = null, now = Date.now } = {}) {
+export function watchTries(sock, { beforeTry = null, now = Date.now, later = setTimeout } = {}) {
   const mgr = sock && sock.io;
   if (!mgr || typeof mgr.on !== 'function' || tries.has(mgr)) return;
-  const t = { at: now(), opened: false, openAt: 0, beforeTry };
+  const t = { at: now(), opened: false, beforeTry, ran: 0, beatAt: 0, beats: null };
   tries.set(mgr, t);
   mgr.on('reconnect_attempt', () => { t.at = now(); prepare(t); });
   // (the server just answered on this try: it gets its TRY_GRACE_MS from here)
-  mgr.on('open', () => { t.opened = true; t.openAt = now(); t.at = t.openAt; });
+  mgr.on('open', () => {
+    t.opened = true;
+    t.at = now();
+    t.beatAt = t.at;
+    t.ran = 0;
+    const mine = { left: ANSWER_MAX_MS / BEAT_MS };
+    t.beats = mine;
+    const beat = () => {
+      if (t.beats !== mine) return;
+      countBeat(t, now());
+      if ((mine.left -= 1) > 0) later(beat, BEAT_MS);
+    };
+    later(beat, BEAT_MS);
+  });
 }
-/** In 'connect': how long this line takes there and back (the engine was open, then the server's word came). */
+function countBeat(t, at) {
+  t.ran += Math.min(Math.max(0, at - t.beatAt), 3 * BEAT_MS);
+  t.beatAt = at;
+}
+/**
+ * In 'connect': how long this line takes there and back (the engine was open, then the server's
+ * word came). Only time in which the page really ran: a phone that is busy drawing its first
+ * screen reads that word a second or two late, which says nothing about the line.
+ */
 export function roundTripOf(sock, now = Date.now) {
   const t = sock && sock.io ? tries.get(sock.io) : null;
-  return t && t.openAt ? Math.max(0, now() - t.openAt) : 0;
+  if (!t || !t.beats) return 0;
+  countBeat(t, now());
+  t.beats = null;
+  return t.ran;
 }
 function prepare(t) {
   try { if (t && t.beforeTry) t.beforeTry(); } catch { /* the try still runs */ }
