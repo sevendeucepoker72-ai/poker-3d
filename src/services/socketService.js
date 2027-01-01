@@ -200,21 +200,22 @@ export const hasPendingAction = () => !!_pendingAction;
  * server answers ('sitOutToggled') and sent again once the seat is back.
  */
 const SEAT_WISH_TTL_MS = 30_000;
-const _seatWishes = new Map(); // tableId | '' (his main seat) -> { ev, payload, at }
+const _seatWishes = new Map(); // tableId | '' (his main seat) -> { ev, payload, at, onTable }
 export const emitSeatWish = (ev, payload = {}) => {
   const table = payload.tableId || '';
   _seatWishes.delete(table); // (the newest goes last: the same seat can be '' and its table's id)
-  _seatWishes.set(table, { ev, payload, at: Date.now() });
+  _seatWishes.set(table, { ev, payload, at: Date.now(), onTable: table || tableOnScreen() });
   if (!socket?.connected) return;
   socket.emit(ev, payload);
   alive.check();
 };
 function resendSeatWishes(back) {
   for (const [table, w] of [..._seatWishes]) {
-    // A Sit Out for an extra table: that seat ended with the connection, and the server would
-    // take it for the seat he has left. ("I'm back" there does no harm, and it is the right
+    // A Sit Out tapped at another table than the one he is back at: an extra table (that seat ended
+    // with the connection), or his cash table and the tournament has started meanwhile. The server
+    // would sit him out of the seat he has now. ("I'm back" there does no harm, and it is the right
     // thing when the tournament moved him to another table meanwhile.)
-    const elsewhere = table && back && table !== back && w.ev === 'sitOut' && w.payload.sittingOut === true;
+    const elsewhere = w.onTable && back && w.onTable !== back && w.ev === 'sitOut' && w.payload.sittingOut === true;
     if (elsewhere || Date.now() - w.at > SEAT_WISH_TTL_MS) { _seatWishes.delete(table); continue; }
     console.warn('[socketService] sent again after the seat was restored:', w.ev);
     socket.emit(w.ev, w.payload);
@@ -265,13 +266,17 @@ const OWN_IDS_MAX = 12;
 const SEATLESS_AFTER_MS = 10_000;
 let _ownIds = [];
 let _signedInAt = 0;        // on this connection
-let _seatPromised = false;  // on this connection: 'seatHeldByOldConnection', and not here yet
+let _seatPromisedAt = 0;    // on this connection: 'seatHeldByOldConnection', and not here yet
 let _seatless = false;
 function noteSeatlessPage() {
-  if (_seatPromised || seatHint().seated !== false) _seatless = false;
+  // A promise counts as long as a page waits for its seat. The server closes a SILENT older connection
+  // after 3 s; when nothing came in all that time, that one is alive: he plays on another device, and
+  // this page (opened after he sat down there) is a second window like any other.
+  const promised = _seatPromisedAt > 0 && Date.now() - _seatPromisedAt < SEAT_RESTORE_WAIT_MS;
+  if (promised || seatHint().seated !== false) _seatless = false;
   else if (_signedInAt && Date.now() - _signedInAt >= SEATLESS_AFTER_MS) _seatless = true;
   _signedInAt = 0;
-  _seatPromised = false;
+  _seatPromisedAt = 0;
 }
 function prepareHandshake() {
   if (!socket) return;
@@ -367,7 +372,7 @@ export const connectToServer = () => {
   });
   // The re-auth put this socket back in its seat: send what was queued.
   socket.on('reconnectedToTable', (data) => {
-    _seatPromised = false;
+    _seatPromisedAt = 0;
     stopAwaitingSeat();
     // (moved to another table meanwhile: the tap was for the old one)
     const back = data && data.tableId;
@@ -381,7 +386,7 @@ export const connectToServer = () => {
   // (A page that only just opened has no tap to keep: a second device next to the
   // one he plays on gets this too, and may sit down somewhere else right away.)
   socket.on('seatHeldByOldConnection', () => {
-    _seatPromised = true;
+    _seatPromisedAt = Date.now();
     if (!_awaitingSeat) return;
     startAwaitingSeat();
     _seatOnItsWay = true;

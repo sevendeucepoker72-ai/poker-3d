@@ -324,6 +324,9 @@ test('Sit Out / I\'m back after a drop: the newest goes last, and a Sit Out for 
     [['playerBack', { tableId: 'T1' }], ['sitOut', OUT]], 'his last word is the one that counts');
   assert.deepEqual(await on([['playerBack', { tableId: 'T1' }]], { tableId: 'T2' }),
     [['playerBack', { tableId: 'T1' }]], 'the tournament moved him meanwhile: he is back at the new table (the server knows his seat)');
+  // (one table open: the tap names no table)
+  assert.deepEqual(await on([['sitOut', OUT]], { tableId: 'LEAGUE' }), [], 'tapped at his cash table T1, and the league has started: it is not sent to the league seat');
+  assert.deepEqual(await on([['sitOut', OUT]]), [['sitOut', OUT]], 'back at the same table: sent');
 });
 
 test('an idle window whose line died without a word (found by its own question) says it had no seat on that very try', async () => {
@@ -377,6 +380,10 @@ test('an idle window that comes back by itself says it had no seat; one that may
     await signedIn(c, 11);
     c = await nextConnection();
     assert.equal('seated' in c.auth, false, 'the server promised it one');
+    c.emit('seatHeldByOldConnection', { tableId: 'T1', seatIndex: 3 });
+    await signedIn(c, 16);
+    c = await nextConnection();
+    assert.equal(c.auth.seated, false, 'promised, but it never came: the older connection is alive (this window was opened while he plays on his phone)');
     await signedIn(c, 11);
     hint = { seated: true };
     c = await nextConnection();
