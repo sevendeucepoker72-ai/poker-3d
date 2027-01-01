@@ -173,6 +173,26 @@ export function resyncPayloadOf(ts, screen = 'table') {
 }
 
 /**
+ * 2027-01-01 (league audit) — what the connection needs to know about his seat
+ * (socketService setSeatHint; it must not import the stores):
+ *   seated  this page holds a seat as far as it knows: the table on screen, or another table tab;
+ *   inHand  a hand is being played at the table on screen and he sits there: his next turn may be
+ *           seconds away (never in a tournament break);
+ *   extra   he holds an extra cash table in this window: it ends with the connection.
+ */
+export function seatHintOf(ts, screen = 'table') {
+  const gs = (ts && ts.gameState) || {};
+  const here = wasSeatedOf(ts);
+  const tabs = ts && ts.activeTables && typeof ts.activeTables.values === 'function' ? [...ts.activeTables.values()] : [];
+  const live = tabs.filter((t) => wasSeatedOf(t));
+  return {
+    seated: here || live.length > 0,
+    inHand: here && screen === 'table' && !!gs.phase && gs.phase !== 'WaitingForPlayers' && !(gs.tournamentClock && gs.tournamentClock.paused),
+    extra: live.some((t) => t.extra === true),
+  };
+}
+
+/**
  * C3 fix-up (F155) — `tableClosed {reason:'table_gone'}` (a newer server: the
  * table a resync named no longer exists — a restart, or any other end). The
  * chips sentence is only for a socket that SAT at a table whose stack the

@@ -55,7 +55,7 @@
  * answer forgets only the seat of the tournament it names (or, naming none,
  * the Return's own seat): never the only / first / another away seat.
  */
-import { getSocket } from './socketService';
+import { checkConnection, getSocket } from './socketService';
 import { reauthSocket, awaitCurrentReauth } from './socketReauth';
 import { reportPlayRefusal, playRefusalCode } from './playRefusal';
 import { runPlayFlow } from './playAttempt';
@@ -286,6 +286,7 @@ function emitReturn(attempt, payload, replayKey) {
   // silently and this whole Return replayed once (services/playRefusal).
   runPlayFlow(() => { returnToTournament(replayKey).catch(() => {}); }, () => {
     sock.emit(RETURN_TO_TOURNAMENT_EVENT, payload, (r) => handleReturnToTournamentResult(r, 'ack'));
+    checkConnection(); // 2027-01-01 — a dead connection is found out in about 4 s, and the one retry goes over the fresh one
   });
   return true;
 }

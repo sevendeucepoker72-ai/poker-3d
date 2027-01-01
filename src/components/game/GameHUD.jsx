@@ -639,7 +639,7 @@ export default function GameHUD() {
     } catch (e) { return true; }
   });
   const [rebuyNotification, setRebuyNotification] = useState(null);
-  const prevPhaseForRebuyRef = useRef(null);
+  const prevEndedHandForRebuyRef = useRef(null);
 
   // Connection status dot
   const [connStatus, setConnStatus] = useState('connected');
@@ -1011,8 +1011,13 @@ export default function GameHUD() {
   }, []);
 
   // AFK tracker — installed here so `isSeated` and `sittingOut` are in scope.
+  // 2027-01-01 — not while a tournament is held (the tables open 10 minutes early, a break, a
+  // director's pause): nobody can act then, and with the screen kept on those ten minutes ran
+  // out in the first hand. The end of the pause starts a fresh ten minutes. (Offline it runs on:
+  // the last frame may say "paused" for ever, and the screen must go dark some day.)
+  const heldByTheClock = onTournamentSeat && connStatus === 'connected' && !!gameState?.tournamentClock?.paused;
   const { isAFK } = useAFKTracker({
-    active: isSeated && !sittingOutHere,
+    active: isSeated && !sittingOutHere && !heldByTheClock,
     onAFK: () => {
       emitAwayAll('playerAFK');
     },
@@ -1094,8 +1099,9 @@ export default function GameHUD() {
   // 2027-01-01 (league audit of five nights) - and all the while he plays a
   // tournament, breaks included: phones fell asleep between his turns or in the
   // break, and the first turn after that ran out before the phone was back. It
-  // ends by itself when he is away: one missed turn sits him out.
-  useWakeLock(isMyTurn || isMyDraw || (onTournamentSeat && !sittingOutHere));
+  // ends by itself when he is away: one missed turn sits him out, and without a
+  // connection (nobody tells him so) ten minutes without a touch do.
+  useWakeLock(!isAFK && (isMyTurn || isMyDraw || (onTournamentSeat && !sittingOutHere)));
 
   // Keep refs in sync immediately after derivation (no render lag)
   isMyTurnRef.current = isMyTurn;
@@ -2406,8 +2412,11 @@ export default function GameHUD() {
       autoRebuyPausedAtRef.current = null;
     }
   }, [myChips, autoRebuy, shownTableIdForRebuy]);
+  // 2027-01-01 — once per ENDED HAND, not per change of the phase: a hand whose blinds put the last
+  // chips in can be over at the deal, and 'HandComplete' then follows 'HandComplete'.
+  const endedHandForRebuy = phase === 'HandComplete' ? `${shownTableIdForRebuy}:${gameState?.handNumber}` : null;
   useEffect(() => {
-    if (autoRebuy && rebuySeatHere && phase === 'HandComplete' && prevPhaseForRebuyRef.current !== 'HandComplete') {
+    if (autoRebuy && rebuySeatHere && endedHandForRebuy && prevEndedHandForRebuyRef.current !== endedHandForRebuy) {
       if (myChips <= 0 && !(autoRebuyPausedAtRef.current && autoRebuyPausedAtRef.current === shownTableIdForRebuy)) {
         const minBuyIn = rebuyAmountFor(gameState, 5000);
         const socket = getSocket();
@@ -2424,8 +2433,8 @@ export default function GameHUD() {
         }
       }
     }
-    prevPhaseForRebuyRef.current = phase;
-  }, [phase, autoRebuy, myChips, gameState, rebuySeatHere, shownTableIdForRebuy]);
+    prevEndedHandForRebuyRef.current = endedHandForRebuy;
+  }, [endedHandForRebuy, autoRebuy, myChips, gameState, rebuySeatHere, shownTableIdForRebuy]);
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return undefined;
@@ -2574,6 +2583,8 @@ export default function GameHUD() {
   useEffect(() => {
     const onDropped = (e) => {
       hasSentActionRef.current = false;
+      // (it had gone out, only its answer was lost with the connection: it may have been played)
+      if (e?.detail?.wentOut) return;
       const t = e?.detail?.type;
       const label = t === 'allIn' ? 'All-In' : typeof t === 'string' && t ? t.charAt(0).toUpperCase() + t.slice(1) : 'action';
       addToast(`Your ${label} was not sent — the connection dropped. Please act again.`, 'warn', 4000);

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useGameStore } from '../../store/gameStore';
-import { getSocket } from '../../services/socketService';
+import { checkConnection, getSocket } from '../../services/socketService';
 // 2026-10-20 — a registered player's way back to his seat in a running qualifier.
 import { awaySeatOfTournament, noteTournamentSeat } from '../../store/tournamentSeatStore';
 import { clearTableLeft } from '../../services/leftTables';
@@ -656,6 +656,7 @@ export default function QualifierLobby({ onSpectate, variant, onSeeAll, onOpenRe
         setRegMsg(r.error || 'We could not find your seat in this qualifier.');
       }
     });
+    checkConnection(); // 2027-01-01 — on a dead connection this tap goes nowhere: found out in about 4 s
   }, []);
 
   const isRegistered = useCallback((q) => (q.registered !== null ? q.registered : localRegs.has(q.qualifierId)), [localRegs]);

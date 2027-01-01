@@ -17,8 +17,11 @@
  *    only gives up 65 s after the last ping. In those five nights 36 turns ran
  *    out on such a connection. `createAliveCheck` finds out in about 4 s: when
  *    the app comes back to the front, after a tap the server always answers
- *    (fold / call / I'm back), and when nothing at all was heard for 24 s (a
- *    live connection carries a ping every 20 s).
+ *    (fold / call / I'm back), and when nothing at all was heard for a while:
+ *    6 s while a hand is played at his table (a turn is only 20 s long), else
+ *    24 s (a live connection carries a ping every 20 s).
+ *    A living line must never be cut for being slow: the wait is three of its
+ *    own round trips, and whoever asks can say "not yet" (`notYet`).
  */
 
 /** A try that began less than this ago is as good as a new one: it is left alone. */
@@ -28,12 +31,15 @@ export const RECONNECT_DELAY_MAX_MS = 5_000;
 export const RECONNECT_ATTEMPTS = 60;
 /** Nothing at all heard for this long on a connection that carries a ping every 20 s: ask. */
 export const QUIET_MS = 24_000;
-/** No answer in this long: the connection is dead. */
+/** The same while a hand is being played at his table: his turn may have begun on the other side. */
+export const QUIET_IN_HAND_MS = 6_000;
+/** No answer in this long: the connection is dead. On a slow line three of its round trips, at most ANSWER_MAX_MS. */
 export const ANSWER_MS = 4_000;
-/** Heard only this soon after the question: it may have been waiting in the phone, so it is asked once more. */
-export const FIRST_MOMENT_MS = 300;
+export const ANSWER_MAX_MS = 12_000;
+/** Heard only this soon after the question: it may have been waiting in the phone (a slow one reads for a second or more), so it is asked once more. */
+export const FIRST_MOMENT_MS = 2_000;
 
-const tries = new WeakMap(); // Manager -> { at: when the try on the wire began, opened: this page had a connection, beforeTry }
+const tries = new WeakMap(); // Manager -> { at: when the try on the wire began (or last got an answer), opened: this page had a connection, openAt, beforeTry }
 
 /**
  * Once per socket, right after `io(...)`: remembers when each try began.
@@ -43,10 +49,16 @@ const tries = new WeakMap(); // Manager -> { at: when the try on the wire began,
 export function watchTries(sock, { beforeTry = null, now = Date.now } = {}) {
   const mgr = sock && sock.io;
   if (!mgr || typeof mgr.on !== 'function' || tries.has(mgr)) return;
-  const t = { at: now(), opened: false, beforeTry };
+  const t = { at: now(), opened: false, openAt: 0, beforeTry };
   tries.set(mgr, t);
   mgr.on('reconnect_attempt', () => { t.at = now(); prepare(t); });
-  mgr.on('open', () => { t.opened = true; });
+  // (the server just answered on this try: it gets its TRY_GRACE_MS from here)
+  mgr.on('open', () => { t.opened = true; t.openAt = now(); t.at = t.openAt; });
+}
+/** In 'connect': how long this line takes there and back (the engine was open, then the server's word came). */
+export function roundTripOf(sock, now = Date.now) {
+  const t = sock && sock.io ? tries.get(sock.io) : null;
+  return t && t.openAt ? Math.max(0, now() - t.openAt) : 0;
 }
 function prepare(t) {
   try { if (t && t.beforeTry) t.beforeTry(); } catch { /* the try still runs */ }
@@ -78,44 +90,54 @@ export function reconnectNow(sock, { evenIfConnected = false, now = Date.now } =
 
 /**
  * "Connected" but dead. `ask()` sends a question the server always answers and
- * returns true, or returns false when there is nothing to ask for (no table on
- * screen). `dead()` is called when neither the answer nor anything else arrived.
- *   opened(engine)  on every 'connect': follow this connection's packets
- *   check()         the app came to the front / the network is back: ask now
- *   sent()          something the server always answers just went out: no answer
- *                   to it means the same
- *   tick()          every few seconds: ask when it has been quiet too long
+ * returns true (false = nothing to ask with). `dead()` is called when neither the
+ * answer nor anything else arrived.
+ *   opened(engine, roundTripMs)  on every 'connect': follow this connection's packets
+ *   check()   the app came to the front / the network is back: ask now
+ *   sent()    something the server always answers just went out: no answer to it means the same
+ *   tick()    every few seconds: ask when it has been quiet too long (`quietMs()`)
+ * `notYet(silentMs, waitMs)` true = do not cut it yet, ask again (silent since the first unanswered question).
  */
 export function createAliveCheck({
-  ask, dead, connected, visible, now = Date.now, later = setTimeout, quietMs = QUIET_MS, answerMs = ANSWER_MS,
+  ask, dead, connected, visible, notYet = () => false, now = Date.now, later = setTimeout,
+  quietMs = () => QUIET_MS, answerMs = ANSWER_MS,
 }) {
   let engine = null;
   let heardAt = 0;
   let asked = null;
-  const heard = () => { heardAt = now(); };
+  let silentFrom = 0;
+  let waitMs = answerMs;
+  const heard = () => { heardAt = now(); silentFrom = 0; };
 
-  function opened(next) {
+  function opened(next, roundTripMs = 0) {
     asked = null;
-    heardAt = now();
+    heard();
+    waitMs = Math.max(answerMs, Math.min(3 * roundTripMs, ANSWER_MAX_MS));
     if (!next || next === engine) return;
     try { if (engine && engine.off) engine.off('packet', heard); } catch { /* ignore */ }
     engine = next;
     try { engine.on('packet', heard); } catch { engine = null; }
   }
 
-  function wait(mine) {
+  function wait(again) {
+    const mine = { at: now(), engine, again, waitMs };
     asked = mine;
+    if (!silentFrom) silentFrom = mine.at;
     // The short second wait lets an answer that already arrived be read first
     // (a busy page can run the timer before it).
-    later(() => later(() => judge(mine), 250), answerMs);
+    later(() => later(() => judge(mine), 250), waitMs);
   }
 
   function judge(mine) {
-    if (asked !== mine) return;
-    asked = null;
+    // (He taps again because nothing happens: a later question never ends the wait of an earlier one.)
+    if (asked === mine) asked = null;
     if (engine !== mine.engine || !connected() || !visible()) return;  // (hidden: asked again when he is back)
-    if (now() - mine.at > answerMs + 2_000) { check(); return; }       // the page itself was asleep: ask again
-    if (heardAt < mine.at) { dead(); return; }
+    if (now() - mine.at > mine.waitMs + 2_000) { check(); return; }    // the page itself was asleep: ask again
+    if (heardAt < mine.at) {
+      if (notYet(now() - silentFrom, mine.waitMs)) check(mine.again);
+      else dead();
+      return;
+    }
     // Heard, but only in the first moment: a phone that wakes up first reads what
     // was still waiting in it. Asked once more; a live connection answers that too.
     if (!mine.again && heardAt - mine.at < FIRST_MOMENT_MS) check(true);
@@ -123,20 +145,19 @@ export function createAliveCheck({
 
   function check(again = false) {
     if (asked || !engine || !connected() || !visible()) return false;
-    const mine = { at: now(), engine, again };
     let sending = false;
     try { sending = ask() === true; } catch { sending = false; }
     if (!sending) return false;
-    wait(mine);
+    wait(again);
     return true;
   }
 
   function sent() {
-    if (engine && connected()) wait({ at: now(), engine, again: false });
+    if (engine && connected()) wait(false);
   }
 
   function tick() {
-    if (!asked && engine && connected() && visible() && now() - heardAt >= quietMs) check();
+    if (!asked && engine && connected() && visible() && now() - heardAt >= quietMs()) check();
   }
 
   return { opened, check, sent, tick };

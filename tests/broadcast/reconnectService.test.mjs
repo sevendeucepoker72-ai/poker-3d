@@ -15,6 +15,7 @@ const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const srv = await miniIo({
   onEvent: (c, ev, p) => {
     if (ev === 'requestState') c.emit('gameState', { full: true, state: { tableId: 'T1', stateVersion: c.version ?? 7 } });
+    if (ev === 'getTableList') c.emit('tableList', []);
   },
 });
 
@@ -71,7 +72,7 @@ test('a tap on a connection that is dead without knowing it: a fresh connection,
   assert.ok(t && t < 1_500, `a fresh connection by itself (${t} ms)`);
   const next = srv.last();
   assert.ok(await until(() => sock.connected && next.auth));
-  assert.equal(next.auth.previous, first.sid, 'it names the connection this page will never use again');
+  assert.deepEqual(next.auth.previous, [first.sid], 'it names the connection this page will never use again');
   assert.equal(S.hasPendingAction(), true);
   await wait(60);
   assert.deepEqual(actions(next), [], 'never before the seat is back');
@@ -166,11 +167,20 @@ test('back at ANOTHER table, or no seat at all: the tap is not played, and he is
   seatBack(c, { tableId: 'T2' });
   await wait(60);
   assert.deepEqual(actions(c), []);
-  assert.deepEqual(dropped.splice(0), [{ type: 'call', reason: 'other_table' }]);
+  assert.deepEqual(dropped.splice(0), [{ type: 'call', reason: 'other_table', wentOut: true }], 'it had gone out: it may have counted');
   c = await lose();
   c.emit('loginResult', { success: true });
   await wait(60);
   assert.deepEqual(actions(c), []);
+  assert.deepEqual(dropped.splice(0), [{ type: 'call', reason: 'no_seat_restored', wentOut: true }]);
+  // tapped while there was no connection at all: it never went out, and that is what he is told
+  const n = srv.conns.length;
+  c.ws.terminate();
+  assert.ok(await until(() => !sock.connected));
+  assert.equal(S.emitPlayerAction('call', 10, 10).queued, true);
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 4_000));
+  srv.last().emit('loginResult', { success: true });
+  await wait(60);
   assert.deepEqual(dropped.splice(0), [{ type: 'call', reason: 'no_seat_restored' }]);
 });
 
@@ -228,10 +238,119 @@ test('down, with socket.io sitting out its pause: back to the front = a new try 
   const t = await until(() => srv.conns.length === n + 1, 2_000);
   assert.ok(t && t < 1_000, `${t} ms`);
   assert.ok(await until(() => sock.connected && srv.last().auth));
-  assert.equal(srv.last().auth.previous, c.sid);
+  const said = srv.last().auth.previous;
+  assert.equal(said.at(-1), c.sid);
+  assert.ok(said.length <= 12 && new Set(said).size === said.length, `${said.length} of its own connections, each once`);
+});
+
+/** The network drops and comes back: the page's next connection. */
+const nextConnection = async () => {
+  const n = srv.conns.length;
+  sock.io.reconnectionDelay(50); sock.io.reconnectionDelayMax(50);
+  srv.last().ws.terminate();
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 4_000));
+  return srv.last();
+};
+
+test('in the lobby too, and after a tap for the seat there: a dead connection is found out', async () => {
+  S.setResyncHint(() => null);                              // no table on the screen
+  let c = srv.last();
+  let n = srv.conns.length;
+  comesBack();
+  assert.ok(await until(() => sent(c, 'getTableList').length >= 1), 'asked for the list of tables: everybody gets an answer');
+  await wait(1_500);
+  assert.equal(srv.conns.length, n, 'alive: nothing happens');
+  c.silent = true;
+  comesBack();
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 2_500));
+  c = srv.last(); n = srv.conns.length;
+  c.silent = true;
+  S.checkConnection();                                      // "Go to my table"
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 2_500));
+  S.setResyncHint(() => ({ tableId: 'T1', wasSeated: true }));
+});
+
+test('an idle window that comes back by itself says it had no seat; one that may have a seat never says so', async () => {
+  const clock = Date.now;
+  let skip = 0;
+  Date.now = () => clock() + skip;
+  let hint = { seated: false };
+  S.setSeatHint(() => hint);
+  const signedIn = async (c, sec) => { c.emit('loginResult', { success: true }); await wait(30); skip += sec * 1_000; };
+  try {
+    let c = await nextConnection();
+    await signedIn(c, 9);
+    c = await nextConnection();
+    assert.equal('seated' in c.auth, false, 'signed in only just now: the seat may still be on its way');
+    await signedIn(c, 11);
+    c = await nextConnection();
+    assert.equal(c.auth.seated, false, 'signed in for a while, and no seat');
+    c = await nextConnection();
+    assert.equal(c.auth.seated, false, 'it broke again before the sign-in got through: still the same page');
+    c.emit('seatHeldByOldConnection', { tableId: 'T1', seatIndex: 3 });
+    await signedIn(c, 11);
+    c = await nextConnection();
+    assert.equal('seated' in c.auth, false, 'the server promised it one');
+    await signedIn(c, 11);
+    hint = { seated: true };
+    c = await nextConnection();
+    assert.equal('seated' in c.auth, false, 'it has one');
+    await signedIn(c, 11);
+    hint = {};
+    c = await nextConnection();
+    assert.equal('seated' in c.auth, false, 'it does not know');
+    await signedIn(c, 11);
+    S.setSeatHint(() => { throw new Error('stores are gone'); });
+    c = await nextConnection();
+    assert.equal('seated' in c.auth, false, 'nobody can say');
+    S.setSeatHint(() => ({ seated: false }));
+    await signedIn(c, 11);
+    c = await nextConnection();
+    assert.equal(c.auth.seated, false);
+    hint = { seated: true };                                // he sits down after all
+    S.setSeatHint(() => hint);
+    c = await nextConnection();
+    assert.equal('seated' in c.auth, false);
+  } finally { Date.now = clock; S.setSeatHint(null); }
+});
+
+test('his saved hands are on their way, one big answer that is silent until all of it is here: the line is not cut', async () => {
+  const c = await nextConnection();                         // (one that began with the true clock)
+  const n = srv.conns.length;
+  assert.ok(sock.connected);
+  sock.emit('getDurableState');
+  assert.ok(await until(() => sent(c, 'getDurableState').length === 1));
+  c.silent = true;
+  S.emitPlayerAction('call', 1, 20);
+  await wait(1_600);
+  assert.equal(srv.conns.length, n, 'asked again, not cut');
+  c.silent = false;
+  c.emit('durableState', {});
+  c.emit('gameState', { full: false, delta: { stateVersion: 21 } });
+  await wait(900);
+  assert.equal(srv.conns.length, n);
+  c.silent = true;                                          // it has arrived: silence is silence again
+  S.checkConnection();
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 2_500));
+  assert.deepEqual(dropped, []);
+});
+
+test('an extra cash table ends with the connection: a silent line gets longer before it is cut', async () => {
+  let extra = true;
+  S.setSeatHint(() => ({ seated: true, extra }));
+  const c = srv.last();
+  const n = srv.conns.length;
+  c.silent = true;
+  comesBack();
+  await wait(1_600);
+  assert.equal(srv.conns.length, n, 'asked again, not cut (twice the time: reconnectNow.test.mjs)');
+  extra = false;
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 2_500), 'without one: cut');
+  S.setSeatHint(null);
 });
 
 test('a sign-out carries nothing over to the next person', async () => {
+  S.setSeatHint(() => ({ seated: false }));
   const c = srv.last();
   c.silent = true;
   S.emitPlayerAction('allIn', undefined, 11);
@@ -240,7 +359,9 @@ test('a sign-out carries nothing over to the next person', async () => {
   S.disconnect();
   assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 4_000));
   assert.equal(S.hasPendingAction(), false);
+  assert.deepEqual(srv.last().auth, {}, 'no token, none of his connections');
   seatBack(srv.last());
   await wait(100);
   assert.deepEqual([actions(srv.last()), sent(srv.last(), 'playerBack')], [[], []]);
+  S.setSeatHint(null);
 });

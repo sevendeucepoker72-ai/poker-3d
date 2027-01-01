@@ -1,7 +1,9 @@
 import { io } from 'socket.io-client';
 import { getAuthToken } from './tokenStorage';
 import { watchOutgoingSeatEmits } from './leftTables';
-import { createAliveCheck, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS, reconnectNow, watchTries } from './reconnectNow';
+import {
+  createAliveCheck, QUIET_IN_HAND_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS, reconnectNow, roundTripOf, watchTries,
+} from './reconnectNow';
 import { SERVER_URL } from '../config';
 
 if (!SERVER_URL) {
@@ -70,7 +72,8 @@ let _pendingAction = null; // { type, amount, nonce, stateVersion, tableId, onTa
 // 2027-01-01 (league audit) — the last action that WENT OUT and that nothing has
 // answered yet. On a connection that is dead without knowing it ("connected", 36
 // turns in five league nights) the tap went nowhere and was never sent again:
-// when that connection ends, it is queued like a tap made while disconnected.
+// when that connection ends, it is queued like a tap made while disconnected
+// (`wentOut`: it may have arrived and been played; only its answer was lost).
 let _unansweredAction = null;
 
 function makeNonce() {
@@ -114,7 +117,7 @@ function dropPendingAction(reason) {
   console.warn('[socketService] queued action dropped (' + reason + '):', p.type);
   try {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new CustomEvent(QUEUED_ACTION_DROPPED_EVENT, { detail: { type: p.type, reason } }));
+      window.dispatchEvent(new CustomEvent(QUEUED_ACTION_DROPPED_EVENT, { detail: { type: p.type, reason, ...(p.wentOut ? { wentOut: true } : {}) } }));
     }
   } catch { /* ignore */ }
 }
@@ -240,15 +243,37 @@ export const getConnectionStatus = () => ({ status: _connectionStatus, error: _c
 // Reading from storage on every reconnect_attempt picks up whatever
 // the current value is.
 // 2027-01-01 (league audit) — watchTries runs it before socket.io's own tries
-// and before a fresh one of ours (reconnectNow.js). `previous` names the
-// connection this page had before and will never use again: a server that still
-// holds the seat on it (a phone that changed networks) lets it go at once
-// instead of asking it first. An older server ignores it.
-let _lastSocketId = null;
+// and before a fresh one of ours (reconnectNow.js). An older server ignores both:
+//   previous  the connections this page had and will never use again, newest last.
+//     A server that still holds the seat on one of them (a phone that changed
+//     networks) lets it go at once instead of asking it first. All of them: a
+//     line that breaks again before the sign-in got through must still name the
+//     one with the seat.
+//   seated: false  this page sat signed in for a while and had no seat. An idle
+//     second window that only came back by itself must not be handed the seat of
+//     the phone he plays on because that one is silent for a few seconds. Said
+//     only when it is sure; a page that was only just opened or reloaded says
+//     nothing (the seat its old connection still holds is his to claim).
+const OWN_IDS_MAX = 12;
+const SEATLESS_AFTER_MS = 10_000;
+let _ownIds = [];
+let _signedInAt = 0;        // on this connection
+let _seatPromised = false;  // on this connection: 'seatHeldByOldConnection', and not here yet
+let _seatless = false;
+function noteSeatlessPage() {
+  if (_seatPromised || seatHint().seated !== false) _seatless = false;
+  else if (_signedInAt && Date.now() - _signedInAt >= SEATLESS_AFTER_MS) _seatless = true;
+  _signedInAt = 0;
+  _seatPromised = false;
+}
 function prepareHandshake() {
   if (!socket) return;
   try {
-    if (_lastSocketId) socket.auth = { ...(socket.auth || {}), previous: _lastSocketId };
+    const said = { ...(socket.auth || {}) };
+    delete said.seated;
+    if (_ownIds.length) said.previous = [..._ownIds];
+    if (_seatless) said.seated = false;
+    socket.auth = said;
     const latestToken = getAuthToken();
     if (latestToken) {
       socket.auth = { ...(socket.auth || {}), token: latestToken };
@@ -308,13 +333,19 @@ export const connectToServer = () => {
   // 2027-01-01 — when did the try on the wire begin; and the latest auth token
   // before each one (reconnectNow.js).
   watchTries(socket, { beforeTry: prepareHandshake });
+  // The one big answer (his last 100 hands, 300 to 540 KB): the engine reports it only
+  // when all of it is here, so on a slow line it looks like silence (see `notYet`).
+  if (typeof socket.onAnyOutgoing === 'function') {
+    socket.onAnyOutgoing((ev) => { if (ev === 'getDurableState') _bigAnswerSince = Date.now(); });
+  }
+  socket.on('durableState', () => { _bigAnswerSince = 0; });
   _socket = socket;
 
   socket.on('connect', () => {
     console.log('Connected to server:', socket.id);
     setStatus('connected');
-    _lastSocketId = socket.id || null;
-    alive.opened(socket.io && socket.io.engine); // 2027-01-01 — hear this connection's packets
+    if (socket.id) _ownIds = [..._ownIds.filter((id) => id !== socket.id), socket.id].slice(-OWN_IDS_MAX);
+    alive.opened(socket.io && socket.io.engine, roundTripOf(socket)); // 2027-01-01 — hear this connection's packets
     // R1 (TABLEUI-12) — NOT a flush: the new server-side socket has no seat
     // until the re-auth restores it ('reconnectedToTable' below). Only a
     // recovered connection (socket.io state recovery: same session) is ready.
@@ -329,6 +360,7 @@ export const connectToServer = () => {
   });
   // The re-auth put this socket back in its seat: send what was queued.
   socket.on('reconnectedToTable', (data) => {
+    _seatPromised = false;
     stopAwaitingSeat();
     // (moved to another table meanwhile: the tap was for the old one)
     const back = data && data.tableId;
@@ -342,6 +374,7 @@ export const connectToServer = () => {
   // (A page that only just opened has no tap to keep: a second device next to the
   // one he plays on gets this too, and may sit down somewhere else right away.)
   socket.on('seatHeldByOldConnection', () => {
+    _seatPromised = true;
     if (!_awaitingSeat) return;
     startAwaitingSeat();
     _seatOnItsWay = true;
@@ -368,15 +401,18 @@ export const connectToServer = () => {
   // A successful sign-in answer with no seat restore before it: no seat to act
   // in on this connection (a failed one may still be retried, so keep waiting).
   socket.on('loginResult', (res) => {
+    if (res && res.success && !_signedInAt) _signedInAt = Date.now();
     if (!_awaitingSeat || _seatOnItsWay || !(res && res.success)) return;
     stopAwaitingSeat();
     dropPendingAction('no_seat_restored');
   });
   socket.on('disconnect', (reason) => {
+    noteSeatlessPage();
+    _bigAnswerSince = 0;
     stopAwaitingSeat();
     // 2027-01-01 — an action nothing answered: sent again once the seat is back
     // (same nonce, so one that did arrive is not played twice).
-    if (_unansweredAction && !_pendingAction) _pendingAction = _unansweredAction;
+    if (_unansweredAction && !_pendingAction) _pendingAction = { ..._unansweredAction, wentOut: true };
     _unansweredAction = null;
     console.log('Disconnected:', reason);
     // `io server disconnect` means the server explicitly closed the socket
@@ -494,8 +530,10 @@ export const disconnect = () => {
   _unansweredAction = null;
   _seatWishes.clear();
   stopAwaitingSeat();
-  try { if (socket.auth) delete socket.auth.token; } catch { /* ignore */ }
   try { socket.disconnect(); } catch { /* ignore */ }
+  _ownIds = [];
+  _seatless = false;
+  try { if (socket.auth) { const { token: _t, previous: _p, seated: _s, ...rest } = socket.auth; socket.auth = rest; } } catch { /* ignore */ }
   try { socket.connect(); } catch { /* ignore */ }
 };
 
@@ -531,16 +569,34 @@ const resyncPayload = () => {
 
 const tableOnScreen = () => { const p = resyncPayload(); return (p && p.tableId) || null; };
 
-// 2027-01-01 (league audit) — "connected" but dead (reconnectNow.js 2): asked with the
-// table on screen ('requestState', which the server always answers there); no answer =
-// a fresh connection, and the re-auth on 'connect' brings the seat back.
+// What the page knows about his seat ({ seated, inHand, extra }, utils/tableFlows seatHintOf),
+// registered by App for the same reason. Nothing known = {}: then nothing is said or sped up.
+let _seatHint = null;
+export const setSeatHint = (fn) => { _seatHint = typeof fn === 'function' ? fn : null; };
+const seatHint = () => {
+  try { return (_seatHint && _seatHint()) || {}; } catch { return {}; }
+};
+
+const BIG_ANSWER_MS = 30_000;
+let _bigAnswerSince = 0;
+
+// 2027-01-01 (league audit) — "connected" but dead (reconnectNow.js 2): asked with something
+// the server always answers ('requestState' with a table on screen, the table list on every
+// other one: he may be waiting in the lobby for the league to start); no answer = a fresh
+// connection, and the re-auth on 'connect' brings the seat back.
 const alive = createAliveCheck({
   ask: () => {
+    if (!_socket) return false;
     const p = resyncPayload();
-    if (!p || !_socket) return false;
-    _socket.emit('requestState', p);
+    if (p) _socket.emit('requestState', p);
+    else _socket.emit('getTableList');
     return true;
   },
+  quietMs: () => (seatHint().inHand === true ? QUIET_IN_HAND_MS : QUIET_MS),
+  // A silence that proves nothing yet: the big answer is still on its way, or he holds an extra
+  // cash table, which ends with the connection (the server cashes it out): twice as long for him.
+  notYet: (silentMs, waitMs) => (_bigAnswerSince > 0 && Date.now() - _bigAnswerSince < BIG_ANSWER_MS)
+    || (seatHint().extra === true && silentMs < 2 * waitMs),
   dead: () => {
     console.warn('[reconnectNow] connected but silent: starting a fresh connection');
     try { reconnectNow(_socket, { evenIfConnected: true }); } catch { /* ignore */ }
@@ -549,8 +605,11 @@ const alive = createAliveCheck({
   visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
 });
 
+/** A tap whose answer matters now ("Go to my table"): is this connection alive at all? */
+export const checkConnection = () => { alive.check(); };
+
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
-  setInterval(() => alive.tick(), 4_000);
+  setInterval(() => alive.tick(), 2_000);
   const onVisible = () => {
     if (document.visibilityState !== 'visible') return;
     if (!_socket) return;
@@ -560,12 +619,13 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       // arrives via the server's reconnect path.
       // (2027-01-01: connect() alone did nothing while that pause ran.)
       try { reconnectNow(_socket); } catch { /* ignore */ }
-    } else if (!alive.check()) {
+    } else if (!alive.check() || !resyncPayload()) {
       // 2026-06-12 — Still connected, but the render loop was frozen while the
       // tab was hidden, so the table can look a few frames stale. Pull a fresh
       // full snapshot so we snap to the live hand instead of catching up
       // frame-by-frame. (Server handler: socket.on('requestState').)
       // F155 — with the table on screen (an older server ignores it).
+      // (2027-01-01: with a table on screen the check above just asked for that.)
       try {
         // (Always an object: a payload-taking server handler refuses a
         // missing one; an older server ignores it.)

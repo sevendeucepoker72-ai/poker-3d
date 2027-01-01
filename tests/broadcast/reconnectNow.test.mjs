@@ -7,8 +7,10 @@ import fs from 'node:fs';
 import { io } from 'socket.io-client';
 import { miniIo, until } from './helpers/miniIo.mjs';
 import {
-  ANSWER_MS, createAliveCheck, FIRST_MOMENT_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS, reconnectNow, TRY_GRACE_MS, watchTries,
+  ANSWER_MAX_MS, ANSWER_MS, createAliveCheck, FIRST_MOMENT_MS, QUIET_IN_HAND_MS, QUIET_MS, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS,
+  reconnectNow, roundTripOf, TRY_GRACE_MS, watchTries,
 } from '../../src/services/reconnectNow.js';
+import { seatHintOf } from '../../src/utils/tableFlows.js';
 
 const LONG_PAUSE = { transports: ['websocket'], reconnectionDelay: 15_000, reconnectionDelayMax: 15_000, randomizationFactor: 0 };
 const client = (port, opts) => { const s = io(`http://127.0.0.1:${port}`, { forceNew: true, ...LONG_PAUSE, ...opts }); return s; };
@@ -85,6 +87,32 @@ test('a try that only just began, and the very first one of the page, are left a
   assert.equal(calls.at(-1), 'plain');
 });
 
+test('a try the server just answered is left alone: on a slow line it may be one answer from connected', () => {
+  const calls = [];
+  const on = {};
+  const mgr = { _readyState: 'opening', on: (ev, f) => { on[ev] = f; } };
+  const sock = { connected: false, io: mgr, connect: () => calls.push('connect'), disconnect: () => calls.push('disconnect') };
+  let t = 1_000;
+  const now = () => t;
+  watchTries(sock, { now });
+  assert.equal(roundTripOf(sock, now), 0, 'nothing known yet');
+  t += 4_500;
+  mgr._readyState = 'open';
+  on.open();                                                // the page's very first one: the engine is open, the server's word is not here yet
+  t += TRY_GRACE_MS - 1;
+  assert.equal(reconnectNow(sock, { now }), 'on_the_wire');
+  assert.equal(roundTripOf(sock, now), TRY_GRACE_MS - 1, 'one round trip, known when it connects');
+  on.reconnect_attempt();                                   // later: a drop, and a new try
+  t += 5_000;
+  on.open();
+  t += 1_500;
+  assert.equal(reconnectNow(sock, { now }), 'on_the_wire', 'a window event 6.5 s into the try, 1.5 s after the engine opened');
+  t += TRY_GRACE_MS;
+  assert.equal(reconnectNow(sock, { now }), 'fresh', 'that one hangs');
+  assert.deepEqual(calls, ['disconnect', 'connect']);
+  assert.equal(roundTripOf(null), 0);
+});
+
 test('the tries go on for about five minutes, never more than five seconds (and a half) apart', () => {
   let total = 0;
   for (let n = 0; n < RECONNECT_ATTEMPTS; n += 1) total += Math.min(800 * 2 ** n, RECONNECT_DELAY_MAX_MS);
@@ -95,7 +123,14 @@ test('the wiring: no bare emit, no bare connect(), the phone stays awake while h
   const read = (rel) => fs.readFileSync(new URL(`../../src/${rel}`, import.meta.url), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
   const has = (rel, text) => read(rel).split(text).length - 1;
-  assert.equal(has('components/game/GameHUD.jsx', 'useWakeLock(isMyTurn || isMyDraw || (onTournamentSeat && !sittingOutHere));'), 1);
+  assert.equal(has('components/game/GameHUD.jsx', 'useWakeLock(!isAFK && (isMyTurn || isMyDraw || (onTournamentSeat && !sittingOutHere)));'), 1);
+  assert.equal(has('components/game/GameHUD.jsx', "const endedHandForRebuy = phase === 'HandComplete' ? `${shownTableIdForRebuy}:${gameState?.handNumber}` : null;"), 1,
+    'a hand that is over at the deal follows the last HandComplete directly: the re-buy is once per hand');
+  assert.equal(has('components/game/GameHUD.jsx', 'active: isSeated && !sittingOutHere && !heldByTheClock,'), 1, 'ten minutes without a touch are not counted while a tournament is held');
+  for (const [f, call] of [
+    ['services/tournamentReturn.js', 'sock.emit(RETURN_TO_TOURNAMENT_EVENT, payload, (r) => handleReturnToTournamentResult(r, \'ack\'));\n    checkConnection();'],
+    ['components/ui/QualifierLobby.jsx', '});\n    checkConnection();'],
+  ]) assert.equal(has(f, call), 1, `${f}: a tap for the seat asks whether the connection is alive`);
   for (const f of ['components/game/GameHUD.jsx', 'store/tableStore.js']) {
     assert.equal(has(f, "emit('playerBack'") + has(f, "emit('sitOut'"), 0, f);
   }
@@ -103,8 +138,29 @@ test('the wiring: no bare emit, no bare connect(), the phone stays awake while h
   assert.equal(has('services/socketAuth.js', 'socket.connect()') + has('App.jsx', 'socket.connect()'), 0);
 });
 
+test('what the page knows about his seat: seated, in a hand, an extra cash table', () => {
+  const gs = (over) => ({ tableId: 'T1', yourSeat: 3, phase: 'Turn', ...over });
+  const at = (over, more = {}) => ({ gameState: gs(over), isSpectating: false, ...more });
+  const nothing = { seated: false, inHand: false, extra: false };
+  assert.deepEqual(seatHintOf(null), nothing);
+  assert.deepEqual(seatHintOf({ gameState: null }, 'lobby'), nothing);
+  assert.deepEqual(seatHintOf(at({})), { seated: true, inHand: true, extra: false });
+  assert.deepEqual(seatHintOf(at({}), 'lobby'), { seated: true, inHand: false, extra: false }, 'in the lobby with his seat still known');
+  assert.deepEqual(seatHintOf(at({ yourSeat: -1 })), nothing, 'watching');
+  assert.deepEqual(seatHintOf(at({ isSpectator: true })), nothing);
+  assert.deepEqual(seatHintOf(at({}, { isSpectating: true })), nothing);
+  for (const over of [{ phase: 'WaitingForPlayers' }, { phase: undefined }, { tournamentClock: { paused: true } }]) {
+    assert.deepEqual(seatHintOf(at(over)), { seated: true, inHand: false, extra: false }, JSON.stringify(over));
+  }
+  assert.equal(seatHintOf(at({ tournamentClock: { paused: false } })).inHand, true);
+  const tabs = (extraSeat) => new Map([['T1', at({})], ['T2', { ...at({ tableId: 'T2', yourSeat: extraSeat }), extra: true }]]);
+  assert.deepEqual(seatHintOf(at({}, { activeTables: tabs(5) })), { seated: true, inHand: true, extra: true });
+  assert.equal(seatHintOf(at({}, { activeTables: tabs(-1) })).extra, false, 'only watched');
+  assert.equal(seatHintOf({ gameState: null, activeTables: tabs(5) }, 'lobby').seated, true, 'the other table tab');
+});
+
 // --- connected but dead ------------------------------------------------------
-function world({ table = true } = {}) {
+function world({ table = true, ...rules } = {}) {
   const w = { t: 1_000_000, timers: [], asks: 0, dead: 0, up: true, visible: true, table, engine: null };
   const engine = () => { const h = new Set(); return { on: (e, f) => h.add(f), off: (e, f) => h.delete(f), say: () => h.forEach((f) => f()), h }; };
   w.alive = createAliveCheck({
@@ -112,8 +168,9 @@ function world({ table = true } = {}) {
     dead: () => { w.dead += 1; },
     connected: () => w.up, visible: () => w.visible, now: () => w.t,
     later: (f, ms) => w.timers.push({ at: w.t + ms, f }),
+    ...rules,
   });
-  w.connect = () => { w.engine = engine(); w.up = true; w.alive.opened(w.engine); return w.engine; };
+  w.connect = (roundTrip) => { w.engine = engine(); w.up = true; w.alive.opened(w.engine, roundTrip); return w.engine; };
   w.sleep = (ms) => { w.t += ms; };                          // the page sleeps: no timer runs
   w.run = (ms) => {
     const end = w.t + ms;
@@ -133,7 +190,7 @@ function world({ table = true } = {}) {
 test('a live connection that answers is never cut; a dead one is, in a good four seconds', () => {
   const w = world();
   assert.equal(w.alive.check(), true);
-  w.run(900); w.engine.say(); w.run(10_000);
+  w.run(FIRST_MOMENT_MS); w.engine.say(); w.run(10_000);
   assert.deepEqual([w.asks, w.dead], [1, 0]);
   w.alive.check();
   w.run(ANSWER_MS + 249);
@@ -160,10 +217,15 @@ test('what was still waiting in the phone is not an answer: asked once more', ()
   assert.equal(quick.asks, 2);
   quick.run(40); quick.engine.say(); quick.run(ANSWER_MS * 3);
   assert.deepEqual([quick.asks, quick.dead], [2, 0]);
-  assert.ok(FIRST_MOMENT_MS < 1_000);
+  const slow = world();                                     // a slow phone: a second and a half until the last old one is drawn
+  slow.alive.check();
+  for (let n = 0; n < 15; n += 1) { slow.run(100); slow.engine.say(); }
+  slow.run(ANSWER_MS * 2 + 500);
+  assert.equal(slow.dead, 1);
+  assert.ok(FIRST_MOMENT_MS < ANSWER_MS);
 });
 
-test('a tap the server always answers: silence after it means the same, a new tap starts its own wait', () => {
+test('a tap the server always answers: silence after it means the same', () => {
   const w = world({ table: false });
   w.alive.sent(); w.run(1_000); w.engine.say(); w.run(10_000);
   assert.equal(w.dead, 0);
@@ -176,6 +238,85 @@ test('a tap the server always answers: silence after it means the same, a new ta
   assert.equal(w.dead, 0);
   w.run(1);
   assert.equal(w.dead, 1);
+});
+
+test('he taps again and again because nothing happens: the first tap still counts', () => {
+  for (const every of [300, 1_000, 2_000, 3_000, 4_000]) {
+    const w = world();
+    w.run(100);
+    const from = w.t;
+    while (!w.dead && w.t < from + 20_000) { w.alive.sent(); w.run(every); }
+    assert.equal(w.dead, 1, `a tap every ${every} ms`);
+    assert.ok(w.t - from <= ANSWER_MS + 250 + every, `every ${every} ms: ${w.t - from} ms`);
+    w.connect();                                            // the old taps' waits say nothing about the fresh connection
+    w.run(20_000);
+    assert.equal(w.dead, 1, 'one fresh connection, not one per tap');
+  }
+  const answered = world();                                 // a living line: any number of taps
+  for (let n = 0; n < 30; n += 1) { answered.alive.sent(); answered.run(500); answered.engine.say(); answered.run(500); }
+  for (let n = 0; n < 40; n += 1) { const q = answered.asks; answered.run(500); if (answered.asks > q) answered.engine.say(); }
+  assert.equal(answered.dead, 0);
+  assert.ok(answered.asks <= 12, `${answered.asks} questions for 30 taps`);
+});
+
+test('a slow line gets three of its own round trips, a quick one four seconds, none more than twelve', () => {
+  const cutAfter = (roundTrip) => {
+    const w = world();
+    w.connect(roundTrip);
+    w.run(100);
+    w.alive.check();
+    const from = w.t;
+    while (!w.dead && w.t < from + 60_000) w.run(50);
+    return w.t - from - 250;
+  };
+  assert.equal(cutAfter(0), ANSWER_MS);
+  assert.equal(cutAfter(80), ANSWER_MS);
+  assert.equal(cutAfter(2_000), 6_000);
+  assert.equal(cutAfter(30_000), ANSWER_MAX_MS, 'one slow moment while connecting must not switch the check off');
+  const w = world();                                        // five seconds there and back: every answer comes, nothing is cut
+  w.connect(5_000);
+  for (let n = 0; n < 6; n += 1) { w.alive.sent(); w.run(5_000); w.engine.say(); w.run(3_000); }
+  w.run(20_000);
+  assert.equal(w.dead, 0);
+  w.connect(0);                                             // the next connection is quick again
+  w.run(100); w.alive.check(); w.run(ANSWER_MS + 250);
+  assert.equal(w.dead, 1);
+});
+
+test('while a hand is played a silence is asked about after six seconds: a turn is only twenty long', () => {
+  let inHand = true;
+  const w = world({ quietMs: () => (inHand ? QUIET_IN_HAND_MS : QUIET_MS) });
+  const from = w.t;
+  while (!w.dead && w.t < from + 40_000) { w.run(2_000); w.alive.tick(); }
+  assert.ok(w.t - from <= QUIET_IN_HAND_MS + 2_000 + ANSWER_MS + 250 + 2_000, `${w.t - from} ms`);
+  const calm = world({ quietMs: () => (inHand ? QUIET_IN_HAND_MS : QUIET_MS) });
+  inHand = false;                                           // a break: a ping every 20 s is enough
+  for (let s = 0; s < 120; s += 2) { calm.run(2_000); if (s % 20 === 0) calm.engine.say(); calm.alive.tick(); }
+  assert.deepEqual([calm.asks, calm.dead], [0, 0]);
+  inHand = true;                                            // somebody thinks for 20 s: asked a few times, answered, never cut
+  for (let s = 0; s < 20; s += 2) { const n = calm.asks; calm.run(2_000); calm.alive.tick(); if (calm.asks > n) { calm.run(100); calm.engine.say(); } }
+  assert.ok(calm.asks >= 1 && calm.asks <= 6, `${calm.asks} questions`);
+  assert.equal(calm.dead, 0);
+});
+
+test('"not yet": the one big answer, or an extra cash table, gives a silent line more time, not for ever', () => {
+  const w = world({ notYet: (silent, waits) => silent < 2 * waits });
+  const from = w.t;
+  w.alive.check();
+  w.run(ANSWER_MS + 250);
+  assert.deepEqual([w.asks, w.dead], [2, 0], 'asked once more instead');
+  w.run(1_500); w.engine.say(); w.run(20_000);              // the stall was six seconds long
+  assert.equal(w.dead, 0);
+  assert.ok(w.t > from);
+  w.alive.check();
+  w.run(ANSWER_MS * 2 + 500);
+  assert.equal(w.dead, 1, 'silent twice as long: dead after all');
+  // and it counts from the first unanswered question, also when a tap comes in between
+  const taps = world({ notYet: (silent, waits) => silent < 2 * waits });
+  const t0 = taps.t;
+  while (!taps.dead && taps.t < t0 + 40_000) { taps.alive.sent(); taps.run(1_000); }
+  assert.equal(taps.dead, 1);
+  assert.ok(taps.t - t0 <= 2 * (ANSWER_MS + 250) + 1_500, `${taps.t - t0} ms`);
 });
 
 test('quiet longer than a ping takes: asked; hidden, asleep or already down: never cut', () => {

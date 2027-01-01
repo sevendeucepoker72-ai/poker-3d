@@ -3,7 +3,7 @@ import { useGameStore, clearOtherAccountOidcFromTicketTab, setKeepTableScreenPro
 import { useTableStore, forgetSitOutPreference, rememberSitOutPreference, SIT_OUT_PREF_KEY, isLiveSeatState, perTableSessionReset } from './store/tableStore';
 // Gameplay audit C3 (2026-10-21) — navigation / reconnect / join-leave rules.
 import {
-  isOtherTableReply, bootRestoreShowsTable, newHandWipesYourCards, resyncPayloadOf, wasSeatedOf,
+  isOtherTableReply, bootRestoreShowsTable, newHandWipesYourCards, resyncPayloadOf, seatHintOf, wasSeatedOf,
   SEAT_RELEASED_TEXT, seatVacatedText, leftTableIdOf, challengeAutoJoinAllowed, clubChallengeNoticeText,
   CHALLENGE_JOIN_WINDOW_MS, tablesEndedByRefusal, mainTableIdOf,
   TABLE_GONE_TEXT, TABLE_GONE_CHIPS_TEXT, tableGoneCreditsChips,
@@ -195,7 +195,7 @@ import { masterIdForMe, meRequestInit, mePatchFrom, standingFrom } from './utils
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import { profileReturnPath } from './utils/profileTarget';
 import { profileNamePatch } from './utils/staffRename';
-import { connectToServer, forceReconnect, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
+import { connectToServer, forceReconnect, getSocket, subscribeConnectionStatus, setResyncHint, setSeatHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences, markClientDataRestoreSettled, clientDataRestoreSettled } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
 import LoadingScreen from './components/ui/LoadingScreen';
@@ -607,7 +607,8 @@ function App() {
   // visibility) names the table on screen and whether he sat there.
   useEffect(() => {
     setResyncHint(() => resyncPayloadOf(useTableStore.getState(), useGameStore.getState().screen));
-    return () => setResyncHint(null);
+    setSeatHint(() => seatHintOf(useTableStore.getState(), useGameStore.getState().screen));
+    return () => { setResyncHint(null); setSeatHint(null); };
   }, []);
 
   // Transition state
