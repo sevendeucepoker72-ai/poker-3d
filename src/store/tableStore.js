@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getSocket, emitPlayerAction } from '../services/socketService';
+import { getSocket, emitPlayerAction, emitSeatWish } from '../services/socketService';
 import { notePlayAttempt } from '../services/playAttempt';
 import { markTableLeft, isTableLeft } from '../services/leftTables';
 // R1 (AUTH-6, contract #3) — every frame the table renders passes through these
@@ -467,8 +467,8 @@ export const useTableStore = create((set, get) => ({
   // remembered Sit Out replayed over a seat already sitting out sat him IN.
   // An older server ignores the payload and toggles the main seat (today).
   setSitOut: (want) => {
-    const socket = getSocket();
-    if (socket) socket.emit('sitOut', { sittingOut: !!want, tableId: tableScope(get().currentTableId) });
+    // (2027-01-01: kept and sent again when the connection was dead — emitSeatWish)
+    emitSeatWish('sitOut', { sittingOut: !!want, tableId: tableScope(get().currentTableId) });
   },
   toggleSitOut: () => {
     const s = get();

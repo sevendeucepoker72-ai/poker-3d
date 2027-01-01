@@ -195,7 +195,7 @@ import { masterIdForMe, meRequestInit, mePatchFrom, standingFrom } from './utils
 import { fetchWithTimeout } from './utils/fetchWithTimeout';
 import { profileReturnPath } from './utils/profileTarget';
 import { profileNamePatch } from './utils/staffRename';
-import { connectToServer, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
+import { connectToServer, forceReconnect, getSocket, subscribeConnectionStatus, setResyncHint } from './services/socketService';
 import { initPersistence, syncToServer, installBeforeUnloadSync, restoreClientDataFromServer, applyServerPreferences, markClientDataRestoreSettled, clientDataRestoreSettled } from './services/persistenceService';
 import { formatReward, purchaseResultText, itemName, setServerShopCatalog } from './utils/economyCatalog';
 import LoadingScreen from './components/ui/LoadingScreen';
@@ -3778,7 +3778,7 @@ function App() {
                       // only starts a new attempt when that request can no
                       // longer be answered (settled, or its socket dropped).
                       const socket = getSocket();
-                      if (socket && !socket.connected) socket.connect();
+                      if (socket && !socket.connected) forceReconnect();
                       if (deepLinkRetryRef.current) deepLinkRetryRef.current();
                     }}
                     style={{

@@ -1,3 +1,5 @@
+import { reconnectNow } from './reconnectNow.js';
+
 /**
  * socketAuth — ONE correct implementation of "authenticate this socket and
  * wait for the server's answer".
@@ -129,8 +131,8 @@ export function newRequestId(prefix = 'auth') {
  * (un-echoed frames are someone else's — e.g. the password `login` handler).
  *
  * RETRY. cancel.retry() returns 'waiting' when the in-flight request may still
- * succeed — not yet emitted (it kicks socket.connect() and re-arms the stall
- * notice) or emitted with no disconnect since (it re-arms the watchdog and
+ * succeed — not yet emitted (it connects now, reconnectNow.js, and re-arms the
+ * stall notice) or emitted with no disconnect since (it re-arms the watchdog and
  * keeps waiting; it NEVER re-emits). It returns 'restart' when this flow can no
  * longer succeed — it already settled, or a one-shot request's connection
  * dropped after the emit (the server answers on the socket that received the
@@ -286,7 +288,8 @@ export function runSocketLogin({
     // The in-flight request may still succeed: keep waiting for it. Never
     // re-emit here — for a one-shot ticket that is exactly the burn.
     // (`timedOut` stays set: the exact-echo rule above is sticky.)
-    try { if (!socket.connected) socket.connect(); } catch { /* ignore */ }
+    // (2027-01-01: a fresh try, not socket.io's pause before the next one.)
+    try { if (!socket.connected) reconnectNow(socket); } catch { /* ignore */ }
     if (emitCount === 0) armStall();   // still connecting: re-arm the stall notice
     else armWatchdog();                // on the wire: fresh budget for the SAME request
     return 'waiting';

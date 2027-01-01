@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
 import { getAuthToken } from './tokenStorage';
 import { watchOutgoingSeatEmits } from './leftTables';
+import { createAliveCheck, RECONNECT_ATTEMPTS, RECONNECT_DELAY_MAX_MS, reconnectNow, watchTries } from './reconnectNow';
 import { SERVER_URL } from '../config';
 
 if (!SERVER_URL) {
@@ -61,9 +62,16 @@ export function guardNeverEmittedEvents(sock) {
 // it used to flush on 'connect', before the re-auth). The server dedupes by
 // nonce so a retry after a successful-but-unack'd action is a no-op. Stale
 // actions expire after QUEUE_TTL_MS so a 30s disconnect doesn't replay a fold
-// from two hands ago.
-const QUEUE_TTL_MS = 10_000;
-let _pendingAction = null; // { type, amount, nonce, stateVersion, queuedAt }
+// from two hands ago (20 s = one turn clock; it was 10 s, less than it takes to
+// notice a dead connection, sign in again and get the seat back. The server
+// takes a late one only at the SAME decision: stateVersion).
+const QUEUE_TTL_MS = 20_000;
+let _pendingAction = null; // { type, amount, nonce, stateVersion, tableId, onTable, queuedAt }
+// 2027-01-01 (league audit) — the last action that WENT OUT and that nothing has
+// answered yet. On a connection that is dead without knowing it ("connected", 36
+// turns in five league nights) the tap went nowhere and was never sent again:
+// when that connection ends, it is queued like a tap made while disconnected.
+let _unansweredAction = null;
 
 function makeNonce() {
   // Prefer crypto.randomUUID — globally unique, CSPRNG-backed. The server
@@ -97,6 +105,7 @@ const QUEUED_ACTION_DROPPED_EVENT = 'poker:queued-action-dropped';
 let _hadConnection = false;   // a connect after this one is a RE-connect
 let _awaitingSeat = false;    // re-connected; the seat is not restored yet
 let _awaitingSeatTimer = null;
+let _seatOnItsWay = false;    // the server said so ('seatHeldByOldConnection')
 
 function dropPendingAction(reason) {
   const p = _pendingAction;
@@ -112,6 +121,7 @@ function dropPendingAction(reason) {
 
 function stopAwaitingSeat() {
   _awaitingSeat = false;
+  _seatOnItsWay = false;
   if (_awaitingSeatTimer) { clearTimeout(_awaitingSeatTimer); _awaitingSeatTimer = null; }
 }
 
@@ -122,6 +132,7 @@ function startAwaitingSeat() {
     _awaitingSeatTimer = null;
     if (!_awaitingSeat) return;
     _awaitingSeat = false;
+    _seatOnItsWay = false;
     dropPendingAction('seat_not_restored');
   }, SEAT_RESTORE_WAIT_MS);
 }
@@ -134,6 +145,7 @@ function flushPendingAction(reason = 'seat_restored') {
   }
   const p = _pendingAction;
   _pendingAction = null;
+  _unansweredAction = p;
   console.warn('[socketService] queued action sent after the seat was restored (' + reason + '):', p.type);
   // Echo the stateVersion captured at click time (2026-07-05). If the table
   // moved on during the disconnect, the server rejects this as stale and pushes
@@ -142,6 +154,7 @@ function flushPendingAction(reason = 'seat_restored') {
   // 2026-07-07 gap-fill [5]: carry the active tableId so a queued action from a
   // secondary (multi-table) tab flushes to the RIGHT table, not the primary.
   socket.emit('action', { type: p.type, amount: p.amount, nonce: p.nonce, stateVersion: p.stateVersion, tableId: p.tableId });
+  alive.sent();
 }
 
 /**
@@ -158,13 +171,15 @@ function flushPendingAction(reason = 'seat_restored') {
  * missing version as "don't check", so older builds keep working).
  */
 export const emitPlayerAction = (type, amount, stateVersion, tableId) => {
-  const payload = { type, amount, nonce: makeNonce(), stateVersion, tableId, queuedAt: Date.now() };
+  const payload = { type, amount, nonce: makeNonce(), stateVersion, tableId, onTable: tableOnScreen(), queuedAt: Date.now() };
   // R1 — connected but the seat is not restored yet (re-auth in flight): queue.
   if (socket?.connected && !_awaitingSeat) {
     // 2026-07-07 gap-fill [5]: include the active tableId so multi-table players'
     // actions apply to the table they're looking at. Omitting it (single-table
     // callers) keeps the server on the primary-session path exactly as before.
+    _unansweredAction = payload;
     socket.emit('action', { type, amount, nonce: payload.nonce, stateVersion, tableId });
+    alive.sent(); // no answer in about 4 s = the connection is dead
     return { sent: true, nonce: payload.nonce };
   }
   _pendingAction = payload;
@@ -172,6 +187,30 @@ export const emitPlayerAction = (type, amount, stateVersion, tableId) => {
 };
 
 export const hasPendingAction = () => !!_pendingAction;
+
+/**
+ * Sit Out / I'm back ('sitOut' {sittingOut, tableId?} / 'playerBack' {tableId?}).
+ * Both say what he WANTS, so a repeat changes nothing. 2027-01-01 (league audit) —
+ * the moment a phone wakes up is when its connection is most often dead, and that
+ * is when "I'm back" is tapped: the tap was lost, and one made while disconnected
+ * too (it went out before the sign-in, to a socket without a seat). Kept until the
+ * server answers ('sitOutToggled') and sent again once the seat is back.
+ */
+const SEAT_WISH_TTL_MS = 30_000;
+const _seatWishes = new Map(); // tableId | '' (his main seat) -> { ev, payload, at }
+export const emitSeatWish = (ev, payload = {}) => {
+  _seatWishes.set(payload.tableId || '', { ev, payload, at: Date.now() });
+  if (!socket?.connected) return;
+  socket.emit(ev, payload);
+  alive.check();
+};
+function resendSeatWishes() {
+  for (const [table, w] of [..._seatWishes]) {
+    if (Date.now() - w.at > SEAT_WISH_TTL_MS) { _seatWishes.delete(table); continue; }
+    console.warn('[socketService] sent again after the seat was restored:', w.ev);
+    socket.emit(w.ev, w.payload);
+  }
+}
 
 // Connection status — subscribers get notified on change
 let _connectionStatus = 'disconnected'; // 'connected' | 'disconnected' | 'error'
@@ -191,6 +230,36 @@ export const subscribeConnectionStatus = (fn) => {
 };
 
 export const getConnectionStatus = () => ({ status: _connectionStatus, error: _connectionError });
+
+// 2026-05-05 Phase 3 — re-attach the LATEST auth token before each
+// reconnect attempt. socket.io persists the auth payload from the
+// initial connect across reconnects, so if the access token was
+// refreshed (or cleared, or replaced by a different user logging in
+// on another tab) while we were disconnected, the stale token would
+// be sent on reconnect and the server would reject the handshake.
+// Reading from storage on every reconnect_attempt picks up whatever
+// the current value is.
+// 2027-01-01 (league audit) — watchTries runs it before socket.io's own tries
+// and before a fresh one of ours (reconnectNow.js). `previous` names the
+// connection this page had before and will never use again: a server that still
+// holds the seat on it (a phone that changed networks) lets it go at once
+// instead of asking it first. An older server ignores it.
+let _lastSocketId = null;
+function prepareHandshake() {
+  if (!socket) return;
+  try {
+    if (_lastSocketId) socket.auth = { ...(socket.auth || {}), previous: _lastSocketId };
+    const latestToken = getAuthToken();
+    if (latestToken) {
+      socket.auth = { ...(socket.auth || {}), token: latestToken };
+    } else if (socket.auth) {
+      // Token was cleared (logout while disconnected). Drop the
+      // stale auth payload so the server gets a clean handshake
+      // instead of one with a known-invalid token.
+      delete socket.auth.token;
+    }
+  } catch { /* ignore */ }
+}
 
 export const connectToServer = () => {
   if (socket?.connected) return socket;
@@ -215,13 +284,15 @@ export const connectToServer = () => {
     transports: ['websocket', 'polling'],
     reconnection: true,
     // PWA audit #1: iOS backgrounds socket.io for ≥30s during swipe-up /
-    // take a call / notification lockscreen. Bump attempts to 20 and
-    // extend initial delay so the exponential backoff doesn't exhaust
-    // inside a normal backgrounding window. With randomizationFactor the
-    // retries spread nicely 1s → 2s → 4s → … up to 20s max.
-    reconnectionAttempts: 20,
+    // take a call / notification lockscreen. Enough attempts that the
+    // backoff doesn't exhaust inside a normal backgrounding window (about
+    // 5 minutes). With randomizationFactor the retries spread nicely.
+    // 2027-01-01 (league audit) — 1s → 2s → 4s → … up to 5s, not 20s: a
+    // phone whose network came back just after a miss waited out the rest
+    // of a 20 s pause while his turn ran (60 short pauses = the same 5 min).
+    reconnectionAttempts: RECONNECT_ATTEMPTS,
     reconnectionDelay: 800,
-    reconnectionDelayMax: 20_000,
+    reconnectionDelayMax: RECONNECT_DELAY_MAX_MS,
     randomizationFactor: 0.5,
     // 20s connect timeout. Railway free-tier servers cold-start in 3–8s,
     // and on flaky mobile networks the TLS + websocket upgrade handshake
@@ -234,11 +305,16 @@ export const connectToServer = () => {
   // S2 round 2 (V3) — an emit that can seat this socket somewhere ends the
   // "ignore late frames of a table this socket left" marks (leftTables.js).
   watchOutgoingSeatEmits(socket);
+  // 2027-01-01 — when did the try on the wire begin; and the latest auth token
+  // before each one (reconnectNow.js).
+  watchTries(socket, { beforeTry: prepareHandshake });
   _socket = socket;
 
   socket.on('connect', () => {
     console.log('Connected to server:', socket.id);
     setStatus('connected');
+    _lastSocketId = socket.id || null;
+    alive.opened(socket.io && socket.io.engine); // 2027-01-01 — hear this connection's packets
     // R1 (TABLEUI-12) — NOT a flush: the new server-side socket has no seat
     // until the re-auth restores it ('reconnectedToTable' below). Only a
     // recovered connection (socket.io state recovery: same session) is ready.
@@ -252,19 +328,46 @@ export const connectToServer = () => {
     _hadConnection = true;
   });
   // The re-auth put this socket back in its seat: send what was queued.
-  socket.on('reconnectedToTable', () => {
+  socket.on('reconnectedToTable', (data) => {
     stopAwaitingSeat();
+    // (moved to another table meanwhile: the tap was for the old one)
+    const back = data && data.tableId;
+    if (_pendingAction && _pendingAction.onTable && back && back !== _pendingAction.onTable) dropPendingAction('other_table');
     flushPendingAction('seat_restored');
+    resendSeatWishes();
+  });
+  // 2027-01-01 — the seat is his but still held by his own older connection,
+  // which the server is asking right now: it comes in a few seconds, not with
+  // the sign-in's answer. Keep the queued action (and queue a new one) till then.
+  socket.on('seatHeldByOldConnection', () => {
+    startAwaitingSeat();
+    _seatOnItsWay = true;
+  });
+  // What the server answers to an action: a frame past the decision it was made
+  // at, or a refusal.
+  socket.on('gameState', (d) => {
+    if (!_unansweredAction) return;
+    const s = d && typeof d === 'object' ? ('full' in d ? (d.full ? d.state : d.delta) : d) : null;
+    if (s && typeof s.stateVersion === 'number' && !(s.stateVersion <= _unansweredAction.stateVersion)) _unansweredAction = null;
+  });
+  socket.on('error', () => { _unansweredAction = null; });
+  socket.on('sitOutToggled', (d) => {
+    if (d && d.tableId) _seatWishes.delete(d.tableId);
+    _seatWishes.delete('');
   });
   // A successful sign-in answer with no seat restore before it: no seat to act
   // in on this connection (a failed one may still be retried, so keep waiting).
   socket.on('loginResult', (res) => {
-    if (!_awaitingSeat || !(res && res.success)) return;
+    if (!_awaitingSeat || _seatOnItsWay || !(res && res.success)) return;
     stopAwaitingSeat();
     dropPendingAction('no_seat_restored');
   });
   socket.on('disconnect', (reason) => {
     stopAwaitingSeat();
+    // 2027-01-01 — an action nothing answered: sent again once the seat is back
+    // (same nonce, so one that did arrive is not played twice).
+    if (_unansweredAction && !_pendingAction) _pendingAction = _unansweredAction;
+    _unansweredAction = null;
     console.log('Disconnected:', reason);
     // `io server disconnect` means the server explicitly closed the socket
     // (kick, auth rejection, server shutdown). socket.io will NOT auto-
@@ -287,30 +390,6 @@ export const connectToServer = () => {
   // covers every reconnect. Kept for older clients — status only, no flush.)
   socket.on('reconnect', () => { setStatus('connected'); });
   socket.on('reconnecting', () => setStatus('disconnected'));
-
-  // 2026-05-05 Phase 3 — re-attach the LATEST auth token before each
-  // reconnect attempt. socket.io persists the auth payload from the
-  // initial connect across reconnects, so if the access token was
-  // refreshed (or cleared, or replaced by a different user logging in
-  // on another tab) while we were disconnected, the stale token would
-  // be sent on reconnect and the server would reject the handshake.
-  // Reading from storage on every reconnect_attempt picks up whatever
-  // the current value is.
-  if (socket.io && typeof socket.io.on === 'function') {
-    socket.io.on('reconnect_attempt', () => {
-      try {
-        const latestToken = getAuthToken();
-        if (latestToken) {
-          socket.auth = { ...(socket.auth || {}), token: latestToken };
-        } else if (socket.auth) {
-          // Token was cleared (logout while disconnected). Drop the
-          // stale auth payload so the server gets a clean handshake
-          // instead of one with a known-invalid token.
-          delete socket.auth.token;
-        }
-      } catch { /* ignore */ }
-    });
-  }
 
   // Terminal reconnect state — fires after `reconnectionAttempts` exhausts.
   // socket.io stops retrying on its own; the user needs an explicit tap to
@@ -342,20 +421,22 @@ export const connectToServer = () => {
  * `reconnect_failed`, Socket.connect() on the same instance calls io.open()
  * and reconnects, and every listener registered before the outage keeps
  * receiving events. Lock token: forceReconnectSameInstance
+ *
+ * 2027-01-01 (league audit) — and it connects NOW: while socket.io waited out
+ * the pause before its next try, connect() did nothing (3 to 20 s lost after
+ * the phone woke up). reconnectNow.js, still the same instance.
  */
 export const forceReconnect = () => {
   if (_socket && _socket.connected) return;
   if (_connectionStatus === 'failed' && _socket) {
     try { console.info('[forceReconnectSameInstance] reconnecting the existing socket after reconnect_failed'); } catch { /* ignore */ }
-    try { _socket.connect(); } catch { /* ignore */ }
-    return;
   }
   if (!_socket) {
     connectToServer();
     return;
   }
   try {
-    _socket.connect();
+    reconnectNow(_socket);
   } catch { /* ignore */ }
 };
 
@@ -400,6 +481,8 @@ export const disconnect = () => {
   // post-logout reconnect (or, worse, after a different user signs in on this
   // tab). Logout must not carry an action across the session boundary.
   _pendingAction = null;
+  _unansweredAction = null;
+  _seatWishes.clear();
   stopAwaitingSeat();
   try { if (socket.auth) delete socket.auth.token; } catch { /* ignore */ }
   try { socket.disconnect(); } catch { /* ignore */ }
@@ -436,7 +519,28 @@ const resyncPayload = () => {
   } catch { return null; }
 };
 
+const tableOnScreen = () => { const p = resyncPayload(); return (p && p.tableId) || null; };
+
+// 2027-01-01 (league audit) — "connected" but dead (reconnectNow.js 2): asked with the
+// table on screen ('requestState', which the server always answers there); no answer =
+// a fresh connection, and the re-auth on 'connect' brings the seat back.
+const alive = createAliveCheck({
+  ask: () => {
+    const p = resyncPayload();
+    if (!p || !_socket) return false;
+    _socket.emit('requestState', p);
+    return true;
+  },
+  dead: () => {
+    console.warn('[reconnectNow] connected but silent: starting a fresh connection');
+    try { reconnectNow(_socket, { evenIfConnected: true }); } catch { /* ignore */ }
+  },
+  connected: () => !!(_socket && _socket.connected),
+  visible: () => typeof document === 'undefined' || document.visibilityState === 'visible',
+});
+
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  setInterval(() => alive.tick(), 4_000);
   const onVisible = () => {
     if (document.visibilityState !== 'visible') return;
     if (!_socket) return;
@@ -444,8 +548,9 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       // Dropped while backgrounded (mobile / OS suspend) — kick the reconnect
       // now instead of waiting out socket.io's backoff. Fresh full state then
       // arrives via the server's reconnect path.
-      try { _socket.connect(); } catch { /* ignore */ }
-    } else {
+      // (2027-01-01: connect() alone did nothing while that pause ran.)
+      try { reconnectNow(_socket); } catch { /* ignore */ }
+    } else if (!alive.check()) {
       // 2026-06-12 — Still connected, but the render loop was frozen while the
       // tab was hidden, so the table can look a few frames stale. Pull a fresh
       // full snapshot so we snap to the live hand instead of catching up

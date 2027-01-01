@@ -61,7 +61,7 @@ import { ordinal } from '../../utils/qualifierList';
 import { useTournamentRegistrationStore } from '../../store/tournamentRegistrationStore';
 import { useProgressStore } from '../../store/progressStore';
 import { useEquityWorker } from '../../hooks/useEquityWorker';
-import { getSocket, subscribeConnectionStatus } from '../../services/socketService';
+import { emitSeatWish, getSocket, subscribeConnectionStatus } from '../../services/socketService';
 import { reportPlayRefusal, notePlayAttempt } from '../../services/playRefusal';
 import { useTimerStore, serverNow } from '../../store/timerStore';
 // 2026-12-27 — the table as it is SHOWN (the end of a hand, street by street)
@@ -1001,11 +1001,13 @@ export default function GameHUD() {
   const emitAwayAll = useCallback((event) => {
     const socket = getSocket();
     if (!socket) return;
+    // (2027-01-01: "I'm back" on a dead connection is sent again — emitSeatWish)
+    const send = (payload) => { if (event === 'playerBack') emitSeatWish(event, payload); else socket.emit(event, payload); };
     const st = useTableStore.getState();
-    if (!st.currentTableId) { socket.emit(event, {}); return; }
+    if (!st.currentTableId) { send({}); return; }
     const ids = liveTableIds(st.activeTables);
-    if (!ids.length) { socket.emit(event, { tableId: st.currentTableId }); return; }
-    ids.forEach((id) => socket.emit(event, { tableId: id }));
+    if (!ids.length) { send({ tableId: st.currentTableId }); return; }
+    ids.forEach((id) => send({ tableId: id }));
   }, []);
 
   // AFK tracker — installed here so `isSeated` and `sittingOut` are in scope.
@@ -1089,7 +1091,11 @@ export default function GameHUD() {
   // PWA audit #9: hold Screen Wake Lock while deciding so the phone
   // doesn't sleep and drop the socket / auto-fold. Released when turn
   // ends or component unmounts. Hook is a no-op on unsupported browsers.
-  useWakeLock(isMyTurn || isMyDraw);
+  // 2027-01-01 (league audit of five nights) - and all the while he plays a
+  // tournament, breaks included: phones fell asleep between his turns or in the
+  // break, and the first turn after that ran out before the phone was back. It
+  // ends by itself when he is away: one missed turn sits him out.
+  useWakeLock(isMyTurn || isMyDraw || (onTournamentSeat && !sittingOutHere));
 
   // Keep refs in sync immediately after derivation (no render lag)
   isMyTurnRef.current = isMyTurn;
@@ -2763,6 +2769,9 @@ export default function GameHUD() {
       // racing the server's own auto-start) is answered "Hand already in
       // progress". Nothing went wrong for anyone, so no toast.
       if (data?.message === 'Hand already in progress') return;
+      // 2027-01-01 — the answer to an action sent AGAIN after a reconnect (same
+      // nonce) whose first copy did arrive: it was played, nothing went wrong.
+      if (data?.message === 'Duplicate action') return;
       // Gameplay audit F149 — our auto-rebuy was refused for lack of chips:
       // pause it at this table (the toast below says why, once).
       if (data?.message === 'Insufficient chips for rebuy' && Date.now() - autoRebuySentAtRef.current < 15000) {
@@ -4719,7 +4728,7 @@ export default function GameHUD() {
             // F156 — this table's seat (multi-table: named), else the main seat.
             const st = useTableStore.getState();
             const scope = tableScope(st.currentTableId);
-            getSocket()?.emit('playerBack', scope === undefined ? {} : { tableId: scope });
+            emitSeatWish('playerBack', scope === undefined ? {} : { tableId: scope });
             try {
               st.setSittingOut(false);
               if (scope !== undefined) st.patchTableState(scope, { sittingOut: false });
