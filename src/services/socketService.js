@@ -339,15 +339,25 @@ export const connectToServer = () => {
   // 2027-01-01 — the seat is his but still held by his own older connection,
   // which the server is asking right now: it comes in a few seconds, not with
   // the sign-in's answer. Keep the queued action (and queue a new one) till then.
+  // (A page that only just opened has no tap to keep: a second device next to the
+  // one he plays on gets this too, and may sit down somewhere else right away.)
   socket.on('seatHeldByOldConnection', () => {
+    if (!_awaitingSeat) return;
     startAwaitingSeat();
     _seatOnItsWay = true;
   });
   // What the server answers to an action: a frame past the decision it was made
   // at, or a refusal.
   socket.on('gameState', (d) => {
-    if (!_unansweredAction) return;
+    if (!_unansweredAction && !_awaitingSeat) return;
     const s = d && typeof d === 'object' ? ('full' in d ? (d.full ? d.state : d.delta) : d) : null;
+    // A frame with his own seat in it: this connection IS seated (he sat down or came
+    // back another way than the re-auth), so nothing is left to wait for.
+    if (_awaitingSeat && s && s.yourSeat >= 0 && !s.isSpectator && (!_pendingAction || !_pendingAction.onTable || _pendingAction.onTable === s.tableId)) {
+      stopAwaitingSeat();
+      flushPendingAction('seated');
+    }
+    if (!_unansweredAction) return;
     if (s && typeof s.stateVersion === 'number' && !(s.stateVersion <= _unansweredAction.stateVersion)) _unansweredAction = null;
   });
   socket.on('error', () => { _unansweredAction = null; });

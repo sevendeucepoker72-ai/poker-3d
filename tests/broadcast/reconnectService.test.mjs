@@ -129,6 +129,29 @@ test('a frame that says nothing new is no answer: the tap goes out again', async
   assert.deepEqual(dropped, []);
 });
 
+test('while the older connection is asked he sits down somewhere else: his taps there go out at once', async () => {
+  const c = srv.last();
+  const n = srv.conns.length;
+  c.ws.terminate();
+  assert.ok(await until(() => srv.conns.length === n + 1 && sock.connected && srv.last().auth, 4_000));
+  const next = srv.last();
+  next.emit('seatHeldByOldConnection', { tableId: 'T1', seatIndex: 3 });
+  next.emit('loginResult', { success: true });
+  next.emit('gameState', { full: true, state: { tableId: 'T1', stateVersion: 10, yourSeat: -1, isSpectator: true } });
+  await wait(40);
+  assert.equal(S.emitPlayerAction('call', 5, 10).queued, true, 'only watching: still waiting for the seat');
+  next.emit('gameState', { full: true, state: { tableId: 'T9', stateVersion: 10, yourSeat: 2 } });
+  await wait(40);
+  assert.deepEqual(actions(next), [], 'the tap was for T1: not played at T9');
+  next.emit('gameState', { full: true, state: { tableId: 'T1', stateVersion: 10, yourSeat: 2 } });
+  assert.ok(await until(() => actions(next).length === 1), 'seated at T1 another way: sent');
+  assert.equal(S.emitPlayerAction('fold', undefined, 10).sent, true, 'and nothing waits any more');
+  next.emit('gameState', { full: true, state: { tableId: 'T1', stateVersion: 11, yourSeat: 2 } });
+  await wait(30);
+  assert.deepEqual(dropped, []);
+  // (the next tests count decisions from 10)
+});
+
 test('back at ANOTHER table, or no seat at all: the tap is not played, and he is told', async () => {
   const lose = async () => {
     const c = srv.last();
